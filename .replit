@@ -26,4 +26,3 @@ channel = "stable-25_05"
 [userenv]
 
 [userenv.shared]
-STRAVA_WEBHOOK_VERIFY_TOKEN = "952e37097079eb594ba64c4f234bba49"

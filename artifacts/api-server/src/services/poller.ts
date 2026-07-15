@@ -6,8 +6,11 @@ import {
   getStravaToken,
   getClubActivities,
   listOwnActivities,
+  getActivityById,
+  getAthleteProfile,
   type ClubActivity,
 } from "../lib/strava";
+import { listAthletesWithTokens } from "../lib/stravaAthletes";
 import { getSlackToken, postSlackMessage } from "../lib/slack";
 import { buildSlackMessage } from "./format";
 import { getBotConfig } from "./config";
@@ -63,6 +66,7 @@ export async function postActivityIfNew(
       elevationGainMeters: activity.elevationGainMeters,
       source,
       stravaActivityId: activity.stravaActivityId ?? null,
+      polyline: activity.polyline ?? null,
     })
     .onConflictDoNothing({ target: postedRunsTable.fingerprint })
     .returning({ id: postedRunsTable.id });
@@ -119,24 +123,49 @@ export async function pollClubActivities(): Promise<PollOutcome> {
       : activities
   ).filter((a) => !isErrantActivity(a));
 
-  // The club feed omits activity IDs, but the authenticated athlete's own
+  // The club feed omits activity IDs, but each authorized athlete's own
   // recent activities include them. Match feed entries against them (by
   // name + distance + times) so those runs still get a Strava link + map.
+  const enrichTokens = new Map<string, string>(); // activityId -> token to fetch details with
+  const tokens = new Set<string>([stravaToken]);
   try {
-    const own = await listOwnActivities(stravaToken);
-    const byKey = new Map(
-      own.map((o) => [
-        `${o.name}|${o.distanceMeters.toFixed(1)}|${o.movingTimeSeconds}|${o.elapsedTimeSeconds}`,
-        o.id,
-      ]),
-    );
-    for (const a of filtered) {
-      const key = `${a.activityName}|${a.distanceMeters.toFixed(1)}|${a.movingTimeSeconds}|${a.elapsedTimeSeconds}`;
-      const id = byKey.get(key);
-      if (id !== undefined) a.stravaActivityId = String(id);
+    for (const athlete of await listAthletesWithTokens()) {
+      tokens.add(athlete.token);
     }
   } catch (err) {
-    logger.warn({ err }, "Could not match own activities for enrichment");
+    logger.warn({ err }, "Could not load authorized athletes");
+  }
+  const byKey = new Map<string, { id: number; token: string }>();
+  for (const token of tokens) {
+    try {
+      // The club feed shows athletes as "First L." — derive the same short
+      // form for this token's owner so the match key includes athlete
+      // identity and cannot cross runners with identical run stats.
+      const profile = await getAthleteProfile(token);
+      const shortName = [
+        profile.firstname,
+        profile.lastname ? `${profile.lastname[0]}.` : "",
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .trim();
+      for (const o of await listOwnActivities(token)) {
+        byKey.set(
+          `${shortName}|${o.name}|${o.distanceMeters.toFixed(1)}|${o.movingTimeSeconds}|${o.elapsedTimeSeconds}`,
+          { id: o.id, token },
+        );
+      }
+    } catch (err) {
+      logger.warn({ err }, "Could not list an athlete's activities for enrichment");
+    }
+  }
+  for (const a of filtered) {
+    const key = `${a.athleteName}|${a.activityName}|${a.distanceMeters.toFixed(1)}|${a.movingTimeSeconds}|${a.elapsedTimeSeconds}`;
+    const match = byKey.get(key);
+    if (match) {
+      a.stravaActivityId = String(match.id);
+      enrichTokens.set(String(match.id), match.token);
+    }
   }
 
   // On the very first poll after boot with an empty table, backfill silently:
@@ -150,6 +179,27 @@ export async function pollClubActivities(): Promise<PollOutcome> {
   let posted = 0;
   // Post oldest-first so Slack messages appear in chronological order.
   for (const activity of [...filtered].reverse()) {
+    // Fetch the route polyline (needed for the map image) lazily — only
+    // for activities that are actually new and have a matched ID.
+    const token = activity.stravaActivityId
+      ? enrichTokens.get(activity.stravaActivityId)
+      : undefined;
+    if (activity.stravaActivityId && token && !activity.polyline) {
+      const idForLog = activity.stravaActivityId;
+      const already = await db
+        .select({ id: postedRunsTable.id })
+        .from(postedRunsTable)
+        .where(eq(postedRunsTable.fingerprint, activityFingerprint(activity)))
+        .limit(1);
+      if (already.length === 0) {
+        try {
+          const detail = await getActivityById(token, activity.stravaActivityId);
+          activity.polyline = detail.polyline;
+        } catch (err) {
+          logger.warn({ err, activityId: idForLog }, "Polyline fetch failed");
+        }
+      }
+    }
     const isNew = await postActivityIfNew(activity, "poll", {
       skipSlackPost: silentBackfill,
     });

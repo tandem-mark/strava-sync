@@ -1,13 +1,31 @@
 import { Router, type IRouter } from "express";
 import { logger } from "../lib/logger";
-import { getStravaToken, getActivityById } from "../lib/strava";
+import { randomBytes } from "node:crypto";
+import { getStravaToken, getActivityById, getAthleteProfile } from "../lib/strava";
+import { getAthleteToken } from "../lib/stravaAthletes";
 import { getBotConfig } from "../services/config";
 import { postActivityIfNew, isErrantActivity } from "../services/poller";
 
+// Cached Strava athlete ID of the server's own token, so webhook events can
+// be restricted to known athletes (authorized clubmates or the token owner).
+let envOwnerId: string | null | undefined;
+async function getEnvOwnerId(token: string): Promise<string | null> {
+  if (envOwnerId !== undefined) return envOwnerId;
+  try {
+    envOwnerId = (await getAthleteProfile(token)).id;
+  } catch {
+    envOwnerId = null;
+  }
+  return envOwnerId;
+}
+
 const router: IRouter = Router();
 
+// Random per boot: the webhook subscription self-registers at startup with
+// this same value, so it never needs to be a stored (committable) secret.
 export const STRAVA_VERIFY_TOKEN =
-  process.env.STRAVA_WEBHOOK_VERIFY_TOKEN ?? "club-runs-verify";
+  process.env.STRAVA_WEBHOOK_VERIFY_TOKEN ??
+  randomBytes(16).toString("hex");
 
 // Strava webhook subscription validation handshake
 router.get("/strava/webhook", (req, res) => {
@@ -50,6 +68,7 @@ router.post("/strava/webhook", async (req, res) => {
     object_type?: unknown;
     aspect_type?: unknown;
     object_id?: unknown;
+    owner_id?: unknown;
   };
   // Strict shape validation — reject anything that doesn't look like a
   // genuine Strava activity-create event.
@@ -63,7 +82,18 @@ router.post("/strava/webhook", async (req, res) => {
     return;
   }
   try {
-    const token = await getStravaToken();
+    // Only process events for known athletes: clubmates who authorized the
+    // app (their own token is used) or the server token's owner. Anything
+    // else is ignored — never fetch arbitrary activities for forged events.
+    if (typeof event.owner_id !== "number") return;
+    const ownerId = String(event.owner_id);
+    let token = await getAthleteToken(ownerId);
+    if (!token) {
+      const serverToken = await getStravaToken();
+      if (serverToken && (await getEnvOwnerId(serverToken)) === ownerId) {
+        token = serverToken;
+      }
+    }
     if (!token || !event.object_id) return;
     const activity = await getActivityById(token, String(event.object_id));
     const config = await getBotConfig();
@@ -82,6 +112,7 @@ router.post("/strava/webhook", async (req, res) => {
       movingTimeSeconds: activity.movingTimeSeconds,
       elapsedTimeSeconds: activity.elapsedTimeSeconds,
       elevationGainMeters: activity.elevationGainMeters,
+      polyline: activity.polyline,
     };
     if (isErrantActivity(candidate)) return;
     const posted = await postActivityIfNew(candidate, "webhook");

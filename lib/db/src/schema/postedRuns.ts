@@ -19,6 +19,7 @@ export const postedRunsTable = pgTable("posted_runs", {
   elevationGainMeters: doublePrecision("elevation_gain_meters").notNull(),
   source: text("source").notNull().default("poll"),
   stravaActivityId: text("strava_activity_id"),
+  polyline: text("polyline"),
   postedAt: timestamp("posted_at", { withTimezone: true })
     .notNull()
     .defaultNow(),

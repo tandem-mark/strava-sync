@@ -47,7 +47,7 @@ router.get("/map/:activityId.png", async (req, res) => {
     // Only serve maps for activities this bot actually posted — never
     // arbitrary Strava activities reachable with the server's credentials.
     const known = await db
-      .select({ id: postedRunsTable.id })
+      .select({ id: postedRunsTable.id, polyline: postedRunsTable.polyline })
       .from(postedRunsTable)
       .where(eq(postedRunsTable.stravaActivityId, activityId))
       .limit(1);
@@ -61,17 +61,22 @@ router.get("/map/:activityId.png", async (req, res) => {
       return;
     }
 
-    const token = await getStravaToken();
-    if (!token) {
-      res.status(503).json({ error: "Strava is not connected" });
-      return;
+    // Prefer the route stored at post time (works regardless of which
+    // athlete's token was used); fall back to a Strava fetch for old rows.
+    let polyline = known[0]!.polyline;
+    if (!polyline) {
+      const token = await getStravaToken();
+      if (!token) {
+        res.status(503).json({ error: "Strava is not connected" });
+        return;
+      }
+      polyline = (await getActivityById(token, activityId)).polyline;
     }
-    const activity = await getActivityById(token, activityId);
-    if (!activity.polyline) {
+    if (!polyline) {
       res.status(404).json({ error: "Activity has no route" });
       return;
     }
-    const png = await renderRoutePng(activity.polyline);
+    const png = await renderRoutePng(polyline);
 
     cache.set(activityId, { png, at: Date.now() });
     if (cache.size > CACHE_MAX) {

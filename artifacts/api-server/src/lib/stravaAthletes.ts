@@ -1,0 +1,170 @@
+import { eq } from "drizzle-orm";
+import { db, stravaAthletesTable, type StravaAthleteRow } from "@workspace/db";
+import { logger } from "./logger";
+
+function oauthCreds(): { clientId: string; clientSecret: string } | null {
+  const clientId = process.env.STRAVA_CLIENT_ID;
+  const clientSecret = process.env.STRAVA_CLIENT_SECRET;
+  if (!clientId || !clientSecret) return null;
+  return { clientId, clientSecret };
+}
+
+export function publicBaseUrl(): string | null {
+  const domain =
+    process.env.REPLIT_DOMAINS?.split(",")[0]?.trim() ||
+    process.env.REPLIT_DEV_DOMAIN;
+  return domain ? `https://${domain}` : null;
+}
+
+export function buildAuthorizeUrl(): string | null {
+  const creds = oauthCreds();
+  const base = publicBaseUrl();
+  if (!creds || !base) return null;
+  const params = new URLSearchParams({
+    client_id: creds.clientId,
+    redirect_uri: `${base}/api/strava/callback`,
+    response_type: "code",
+    approval_prompt: "auto",
+    scope: "read,activity:read",
+  });
+  return `https://www.strava.com/oauth/authorize?${params.toString()}`;
+}
+
+interface TokenResponse {
+  access_token?: string;
+  refresh_token?: string;
+  expires_at?: number;
+  athlete?: { id?: number; firstname?: string; lastname?: string };
+}
+
+/** Exchange an OAuth code and store (or update) the athlete's tokens. */
+export async function exchangeCodeForAthlete(
+  code: string,
+): Promise<{ athleteId: string; name: string } | null> {
+  const creds = oauthCreds();
+  if (!creds) return null;
+  const res = await fetch("https://www.strava.com/oauth/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      client_id: creds.clientId,
+      client_secret: creds.clientSecret,
+      grant_type: "authorization_code",
+      code,
+    }),
+  });
+  if (!res.ok) {
+    logger.warn({ status: res.status }, "Strava OAuth code exchange failed");
+    return null;
+  }
+  const data = (await res.json()) as TokenResponse;
+  if (!data.access_token || !data.refresh_token || !data.athlete?.id) {
+    return null;
+  }
+  const athleteId = String(data.athlete.id);
+  const name =
+    [data.athlete.firstname, data.athlete.lastname]
+      .filter(Boolean)
+      .join(" ")
+      .trim() || "Unknown athlete";
+  const values = {
+    athleteId,
+    name,
+    accessToken: data.access_token,
+    refreshToken: data.refresh_token,
+    expiresAt: new Date((data.expires_at ?? 0) * 1000),
+  };
+  await db
+    .insert(stravaAthletesTable)
+    .values(values)
+    .onConflictDoUpdate({
+      target: stravaAthletesTable.athleteId,
+      set: {
+        name: values.name,
+        accessToken: values.accessToken,
+        refreshToken: values.refreshToken,
+        expiresAt: values.expiresAt,
+      },
+    });
+  return { athleteId, name };
+}
+
+async function refreshAthleteToken(
+  row: StravaAthleteRow,
+): Promise<string | null> {
+  const creds = oauthCreds();
+  if (!creds) return null;
+  const res = await fetch("https://www.strava.com/oauth/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      client_id: creds.clientId,
+      client_secret: creds.clientSecret,
+      grant_type: "refresh_token",
+      refresh_token: row.refreshToken,
+    }),
+  });
+  if (!res.ok) {
+    logger.warn(
+      { status: res.status, athleteId: row.athleteId },
+      "Athlete token refresh failed",
+    );
+    // A revoked authorization comes back 400/401 — drop the athlete so we
+    // stop retrying forever.
+    if (res.status === 400 || res.status === 401) {
+      await db
+        .delete(stravaAthletesTable)
+        .where(eq(stravaAthletesTable.athleteId, row.athleteId));
+      logger.info(
+        { athleteId: row.athleteId },
+        "Removed athlete with revoked Strava authorization",
+      );
+    }
+    return null;
+  }
+  const data = (await res.json()) as TokenResponse;
+  if (!data.access_token) return null;
+  await db
+    .update(stravaAthletesTable)
+    .set({
+      accessToken: data.access_token,
+      refreshToken: data.refresh_token ?? row.refreshToken,
+      expiresAt: new Date((data.expires_at ?? 0) * 1000),
+    })
+    .where(eq(stravaAthletesTable.athleteId, row.athleteId));
+  return data.access_token;
+}
+
+/** Valid access token for one athlete (refreshing if needed), or null. */
+export async function getAthleteToken(
+  athleteId: string,
+): Promise<string | null> {
+  const [row] = await db
+    .select()
+    .from(stravaAthletesTable)
+    .where(eq(stravaAthletesTable.athleteId, athleteId))
+    .limit(1);
+  if (!row) return null;
+  if (row.expiresAt.getTime() - Date.now() > 60_000) return row.accessToken;
+  return refreshAthleteToken(row);
+}
+
+export interface AthleteWithToken {
+  athleteId: string;
+  name: string;
+  token: string;
+}
+
+/** All authorized athletes with a currently valid token. */
+export async function listAthletesWithTokens(): Promise<AthleteWithToken[]> {
+  const rows = await db.select().from(stravaAthletesTable);
+  const out: AthleteWithToken[] = [];
+  for (const row of rows) {
+    const token =
+      row.expiresAt.getTime() - Date.now() > 60_000
+        ? row.accessToken
+        : await refreshAthleteToken(row);
+    if (token) out.push({ athleteId: row.athleteId, name: row.name, token });
+  }
+  return out;
+}

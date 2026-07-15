@@ -28,7 +28,7 @@ import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Save, AlertCircle } from "lucide-react";
+import { Save, AlertCircle, Copy } from "lucide-react";
 
 const configSchema = z.object({
   stravaClubId: z.string().min(1, "Club selection is required").nullable(),
@@ -118,6 +118,10 @@ export default function SettingsPage() {
   }
 
   return <ConfigForm config={config} clubs={clubs} channels={channels} />;
+}
+
+function getAuthorizeUrl(): string {
+  return `${window.location.origin}/api/strava/authorize`;
 }
 
 function ConfigForm({
@@ -339,6 +343,34 @@ function ConfigForm({
             </Card>
           </form>
         </Form>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Clubmate Authorization</CardTitle>
+            <CardDescription>
+              Runs from clubmates who authorize the app include a Strava link
+              and route map in Slack. Share this link with your club:
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex items-center gap-2">
+            <Input
+              readOnly
+              value={getAuthorizeUrl()}
+              className="font-mono text-xs"
+              onFocus={(e) => e.currentTarget.select()}
+            />
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                void navigator.clipboard.writeText(getAuthorizeUrl());
+                toast.success("Link copied to clipboard");
+              }}
+            >
+              <Copy className="w-4 h-4 mr-2" /> Copy
+            </Button>
+          </CardContent>
+        </Card>
       </div>
     </Layout>
   );

@@ -96,6 +96,8 @@ export interface ClubActivity {
   movingTimeSeconds: number;
   elapsedTimeSeconds: number;
   elevationGainMeters: number;
+  /** Encoded route polyline, when known (webhook / enrichment path). */
+  polyline?: string | null;
 }
 
 interface RawClubActivity {
@@ -130,6 +132,25 @@ export async function getClubActivities(
     elapsedTimeSeconds: a.elapsed_time ?? 0,
     elevationGainMeters: a.total_elevation_gain ?? 0,
   }));
+}
+
+export interface AthleteProfile {
+  id: string;
+  firstname: string;
+  lastname: string;
+}
+
+export async function getAthleteProfile(token: string): Promise<AthleteProfile> {
+  const a = await stravaGet<{
+    id: number;
+    firstname?: string;
+    lastname?: string;
+  }>(token, "/athlete");
+  return {
+    id: String(a.id),
+    firstname: a.firstname ?? "",
+    lastname: a.lastname ?? "",
+  };
 }
 
 export interface OwnActivity {
