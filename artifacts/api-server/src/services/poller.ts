@@ -50,19 +50,25 @@ export async function postActivityIfNew(
   if (inserted.length === 0) return false;
 
   if (!options.skipSlackPost) {
+    const rollback = async () => {
+      await db
+        .delete(postedRunsTable)
+        .where(eq(postedRunsTable.id, inserted[0]!.id));
+    };
     const config = await getBotConfig();
     const slackToken = await getSlackToken();
-    if (slackToken && config.slackChannelId) {
-      const { text, blocks } = buildSlackMessage(activity);
-      try {
-        await postSlackMessage(slackToken, config.slackChannelId, text, blocks);
-      } catch (err) {
-        logger.error({ err }, "Failed to post to Slack; removing record so it retries");
-        await db
-          .delete(postedRunsTable)
-          .where(eq(postedRunsTable.id, inserted[0]!.id));
-        throw err;
-      }
+    if (!slackToken || !config.slackChannelId) {
+      // Cannot deliver — undo the record so a future poll retries.
+      await rollback();
+      return false;
+    }
+    const { text, blocks } = buildSlackMessage(activity);
+    try {
+      await postSlackMessage(slackToken, config.slackChannelId, text, blocks);
+    } catch (err) {
+      logger.error({ err }, "Failed to post to Slack; removing record so it retries");
+      await rollback();
+      throw err;
     }
   }
   return true;
@@ -168,4 +174,16 @@ export function startPoller(): void {
     void pollTick();
   }, 15 * 1000);
   logger.info("Strava club poller scheduled");
+}
+
+/**
+ * Apply config changes (interval / enabled) immediately instead of waiting
+ * for the currently scheduled timer to fire. Runs a tick soon; pollTick
+ * itself re-checks pollingEnabled and reschedules with the fresh interval.
+ */
+export function reschedulePoller(): void {
+  if (pollTimer) clearTimeout(pollTimer);
+  pollTimer = setTimeout(() => {
+    void pollTick();
+  }, 5 * 1000);
 }

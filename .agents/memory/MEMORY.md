@@ -1,0 +1,1 @@
+- [Strava→Slack bot constraints](strava-slack-bot.md) — club feed has no activity IDs (fingerprint dedup), webhooks per-athlete only, Strava auth via user secrets, Slack public channels only.

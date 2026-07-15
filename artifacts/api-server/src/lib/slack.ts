@@ -37,7 +37,7 @@ export async function listSlackChannels(
   let cursor: string | undefined;
   do {
     const res = await fetch(
-      `https://slack.com/api/conversations.list?types=public_channel,private_channel&exclude_archived=true&limit=200${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
+      `https://slack.com/api/conversations.list?types=public_channel&exclude_archived=true&limit=200${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
       { headers: { Authorization: `Bearer ${token}` } },
     );
     const data = (await res.json()) as {

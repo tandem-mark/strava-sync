@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { db, botConfigTable } from "@workspace/db";
 import { UpdateConfigBody } from "@workspace/api-zod";
 import { getBotConfig } from "../services/config";
+import { reschedulePoller } from "../services/poller";
 
 const router: IRouter = Router();
 
@@ -35,6 +36,7 @@ router.put("/config", async (req, res) => {
     .set({ ...parsed.data, updatedAt: new Date() })
     .where(eq(botConfigTable.id, 1))
     .returning();
+  reschedulePoller();
   res.json(serialize(updated[0]!));
 });
 
