@@ -185,7 +185,7 @@ export default function SettingsPage() {
                       <FormLabel>Strava Club</FormLabel>
                       <Select 
                         onValueChange={field.onChange} 
-                        value={field.value || undefined}
+                        value={field.value ?? ""}
                         disabled={isClubsLoading}
                       >
                         <FormControl>
@@ -217,7 +217,7 @@ export default function SettingsPage() {
                       <FormLabel>Slack Channel</FormLabel>
                       <Select 
                         onValueChange={field.onChange} 
-                        value={field.value || undefined}
+                        value={field.value ?? ""}
                         disabled={isChannelsLoading}
                       >
                         <FormControl>
