@@ -1,7 +1,57 @@
 import { getConnectorToken } from "./connections";
+import { logger } from "./logger";
+
+// Cached access token obtained via refresh-token flow (secrets fallback)
+let cachedEnvToken: { token: string; expiresAt: number } | null = null;
+
+async function getEnvStravaToken(): Promise<string | null> {
+  const clientId = process.env.STRAVA_CLIENT_ID;
+  const clientSecret = process.env.STRAVA_CLIENT_SECRET;
+  const refreshToken = process.env.STRAVA_REFRESH_TOKEN;
+  if (!clientId || !clientSecret || !refreshToken) return null;
+
+  if (cachedEnvToken && Date.now() < cachedEnvToken.expiresAt - 60_000) {
+    return cachedEnvToken.token;
+  }
+
+  try {
+    const res = await fetch("https://www.strava.com/oauth/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        client_id: clientId,
+        client_secret: clientSecret,
+        grant_type: "refresh_token",
+        refresh_token: refreshToken,
+      }),
+    });
+    if (!res.ok) {
+      logger.warn(
+        { status: res.status },
+        "Strava token refresh via secrets failed",
+      );
+      return null;
+    }
+    const data = (await res.json()) as {
+      access_token?: string;
+      expires_at?: number;
+    };
+    if (!data.access_token) return null;
+    cachedEnvToken = {
+      token: data.access_token,
+      expiresAt: data.expires_at ? data.expires_at * 1000 : Date.now() + 30 * 60 * 1000,
+    };
+    return cachedEnvToken.token;
+  } catch (err) {
+    logger.warn({ err }, "Strava token refresh via secrets errored");
+    return null;
+  }
+}
 
 export async function getStravaToken(): Promise<string | null> {
-  return getConnectorToken(["strava-web", "strava"]);
+  const connectorToken = await getConnectorToken(["strava-web", "strava"]);
+  if (connectorToken) return connectorToken;
+  return getEnvStravaToken();
 }
 
 const STRAVA_API = "https://www.strava.com/api/v3";
