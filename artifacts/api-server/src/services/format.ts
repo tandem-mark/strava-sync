@@ -15,9 +15,10 @@ function formatDuration(totalSeconds: number): string {
 
 function formatPace(meters: number, seconds: number): string | null {
   if (meters < 100 || seconds <= 0) return null;
-  const secPerKm = seconds / (meters / 1000);
+  // Round total seconds first, then split — avoids results like "5:60".
+  const secPerKm = Math.round(seconds / (meters / 1000));
   const m = Math.floor(secPerKm / 60);
-  const s = Math.round(secPerKm % 60);
+  const s = secPerKm % 60;
   return `${m}:${String(s).padStart(2, "0")} /km`;
 }
 

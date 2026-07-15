@@ -6,10 +6,10 @@ export function formatPace(movingTimeSeconds: number, distanceMeters: number): s
   if (distanceMeters === 0) return "0:00/km";
   
   const km = distanceMeters / 1000;
-  const minutesPerKm = (movingTimeSeconds / 60) / km;
-  
-  const mins = Math.floor(minutesPerKm);
-  const secs = Math.round((minutesPerKm - mins) * 60);
+  // Round total seconds first, then split — avoids results like "5:60".
+  const totalSecs = Math.round(movingTimeSeconds / km);
+  const mins = Math.floor(totalSecs / 60);
+  const secs = totalSecs % 60;
   
   return `${mins}:${secs.toString().padStart(2, "0")}/km`;
 }
