@@ -2,7 +2,7 @@ import { Router, type IRouter } from "express";
 import { logger } from "../lib/logger";
 import { getStravaToken, getActivityById } from "../lib/strava";
 import { getBotConfig } from "../services/config";
-import { postActivityIfNew } from "../services/poller";
+import { postActivityIfNew, isErrantActivity } from "../services/poller";
 
 const router: IRouter = Router();
 
@@ -73,18 +73,17 @@ router.post("/strava/webhook", async (req, res) => {
     ) {
       return;
     }
-    const posted = await postActivityIfNew(
-      {
-        athleteName: activity.athleteName,
-        activityName: activity.activityName,
-        activityType: activity.activityType,
-        distanceMeters: activity.distanceMeters,
-        movingTimeSeconds: activity.movingTimeSeconds,
-        elapsedTimeSeconds: activity.elapsedTimeSeconds,
-        elevationGainMeters: activity.elevationGainMeters,
-      },
-      "webhook",
-    );
+    const candidate = {
+      athleteName: activity.athleteName,
+      activityName: activity.activityName,
+      activityType: activity.activityType,
+      distanceMeters: activity.distanceMeters,
+      movingTimeSeconds: activity.movingTimeSeconds,
+      elapsedTimeSeconds: activity.elapsedTimeSeconds,
+      elevationGainMeters: activity.elevationGainMeters,
+    };
+    if (isErrantActivity(candidate)) return;
+    const posted = await postActivityIfNew(candidate, "webhook");
     if (posted) {
       logger.info({ activityId: event.object_id }, "Webhook posted activity");
     }

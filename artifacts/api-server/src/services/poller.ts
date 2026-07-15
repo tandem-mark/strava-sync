@@ -23,6 +23,20 @@ export interface PollOutcome {
   posted: number;
 }
 
+/**
+ * Errant/junk entries: shorter than 100 m, or a pace slower than
+ * 10:00 /km (600 s/km). These are usually GPS glitches or accidental
+ * recordings and should never be announced (or even recorded).
+ */
+export function isErrantActivity(a: ClubActivity): boolean {
+  if (a.distanceMeters < 100) return true;
+  if (a.movingTimeSeconds > 0) {
+    const secPerKm = a.movingTimeSeconds / (a.distanceMeters / 1000);
+    if (secPerKm > 600) return true;
+  }
+  return false;
+}
+
 let firstPollAfterBoot = true;
 
 export async function postActivityIfNew(
@@ -93,9 +107,11 @@ export async function pollClubActivities(): Promise<PollOutcome> {
 
   const activities = await getClubActivities(stravaToken, config.stravaClubId);
 
-  const filtered = config.runsOnly
-    ? activities.filter((a) => a.activityType.toLowerCase().includes("run"))
-    : activities;
+  const filtered = (
+    config.runsOnly
+      ? activities.filter((a) => a.activityType.toLowerCase().includes("run"))
+      : activities
+  ).filter((a) => !isErrantActivity(a));
 
   // On the very first poll after boot with an empty table, backfill silently:
   // record existing feed items without posting, so we only announce new runs.
