@@ -13,7 +13,11 @@ import {
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
-import { useEffect, useRef } from "react";
+import type {
+  BotConfig,
+  SlackChannel,
+  StravaClub,
+} from "@workspace/api-client-react";
 import { toast } from "sonner";
 import { useQueryClient } from "@tanstack/react-query";
 
@@ -66,58 +70,6 @@ export default function SettingsPage() {
     }
   });
 
-  const updateConfig = useUpdateConfig();
-
-  const form = useForm<ConfigFormValues>({
-    resolver: zodResolver(configSchema),
-    defaultValues: {
-      stravaClubId: null,
-      slackChannelId: null,
-      runsOnly: true,
-      pollingEnabled: false,
-      pollIntervalMinutes: 15,
-    },
-  });
-
-  const initialized = useRef(false);
-  useEffect(() => {
-    if (config && !initialized.current) {
-      form.reset({
-        stravaClubId: config.stravaClubId,
-        slackChannelId: config.slackChannelId,
-        runsOnly: config.runsOnly,
-        pollingEnabled: config.pollingEnabled,
-        pollIntervalMinutes: config.pollIntervalMinutes,
-      });
-      initialized.current = true;
-    }
-  }, [config, form]);
-
-  const onSubmit = (data: ConfigFormValues) => {
-    // Find names to submit alongside IDs
-    const club = clubs?.find(c => c.id.toString() === data.stravaClubId);
-    const channel = channels?.find(c => c.id === data.slackChannelId);
-
-    updateConfig.mutate({
-      data: {
-        ...data,
-        stravaClubName: club?.name || null,
-        slackChannelName: channel?.name || null,
-      }
-    }, {
-      onSuccess: () => {
-        toast.success("Settings saved successfully");
-        queryClient.invalidateQueries({ queryKey: getGetConfigQueryKey() });
-        queryClient.invalidateQueries({ queryKey: getGetStatusQueryKey() });
-      },
-      onError: (err) => {
-        toast.error("Failed to save settings", {
-          description: err.data?.error || "An unknown error occurred"
-        });
-      }
-    });
-  };
-
   if (!status) return <Layout><div /></Layout>;
 
   if (!isConnected) {
@@ -144,7 +96,11 @@ export default function SettingsPage() {
     );
   }
 
-  if (isConfigLoading) {
+  // Mount the form only once config AND both option lists are loaded, so the
+  // selects are created with their saved values and matching items in place.
+  // (Mounting the Radix Selects before their items exist causes the controlled
+  // value to be cleared, losing the saved selection on client-side navigation.)
+  if (isConfigLoading || isClubsLoading || isChannelsLoading || !config || !clubs || !channels) {
     return (
       <Layout>
         <div className="space-y-6 max-w-2xl mx-auto">
@@ -160,6 +116,57 @@ export default function SettingsPage() {
       </Layout>
     );
   }
+
+  return <ConfigForm config={config} clubs={clubs} channels={channels} />;
+}
+
+function ConfigForm({
+  config,
+  clubs,
+  channels,
+}: {
+  config: BotConfig;
+  clubs: StravaClub[];
+  channels: SlackChannel[];
+}) {
+  const queryClient = useQueryClient();
+  const updateConfig = useUpdateConfig();
+
+  const form = useForm<ConfigFormValues>({
+    resolver: zodResolver(configSchema),
+    defaultValues: {
+      stravaClubId: config.stravaClubId != null ? String(config.stravaClubId) : null,
+      slackChannelId: config.slackChannelId ?? null,
+      runsOnly: config.runsOnly,
+      pollingEnabled: config.pollingEnabled,
+      pollIntervalMinutes: config.pollIntervalMinutes,
+    },
+  });
+
+  const onSubmit = (data: ConfigFormValues) => {
+    // Find names to submit alongside IDs
+    const club = clubs.find(c => c.id.toString() === data.stravaClubId);
+    const channel = channels.find(c => c.id === data.slackChannelId);
+
+    updateConfig.mutate({
+      data: {
+        ...data,
+        stravaClubName: club?.name || null,
+        slackChannelName: channel?.name || null,
+      }
+    }, {
+      onSuccess: () => {
+        toast.success("Settings saved successfully");
+        queryClient.invalidateQueries({ queryKey: getGetConfigQueryKey() });
+        queryClient.invalidateQueries({ queryKey: getGetStatusQueryKey() });
+      },
+      onError: (err) => {
+        toast.error("Failed to save settings", {
+          description: err.data?.error || "An unknown error occurred"
+        });
+      }
+    });
+  };
 
   return (
     <Layout>
@@ -186,7 +193,6 @@ export default function SettingsPage() {
                       <Select 
                         onValueChange={field.onChange} 
                         value={field.value ?? ""}
-                        disabled={isClubsLoading}
                       >
                         <FormControl>
                           <SelectTrigger>
@@ -218,7 +224,6 @@ export default function SettingsPage() {
                       <Select 
                         onValueChange={field.onChange} 
                         value={field.value ?? ""}
-                        disabled={isChannelsLoading}
                       >
                         <FormControl>
                           <SelectTrigger>
