@@ -22,6 +22,13 @@ function formatPace(meters: number, seconds: number): string | null {
   return `${m}:${String(s).padStart(2, "0")} /km`;
 }
 
+function publicBaseUrl(): string | null {
+  const domain =
+    process.env.REPLIT_DOMAINS?.split(",")[0]?.trim() ||
+    process.env.REPLIT_DEV_DOMAIN;
+  return domain ? `https://${domain}` : null;
+}
+
 export function buildSlackMessage(activity: ClubActivity): {
   text: string;
   blocks: unknown[];
@@ -40,12 +47,27 @@ export function buildSlackMessage(activity: ClubActivity): {
 
   const text = `${activity.athleteName} just logged a ${activity.activityType.toLowerCase()}: ${activity.activityName} — ${statParts.join(" | ")}`;
 
-  const blocks = [
+  // Link + map thumbnail are only possible when we know the activity ID
+  // (webhook path); the club feed does not expose activity IDs.
+  const activityUrl = activity.stravaActivityId
+    ? `https://www.strava.com/activities/${activity.stravaActivityId}`
+    : null;
+  const base = publicBaseUrl();
+  const mapUrl =
+    activity.stravaActivityId && base
+      ? `${base}/api/map/${activity.stravaActivityId}.png`
+      : null;
+
+  const titleText = activityUrl
+    ? `:athletic_shoe: *${activity.athleteName}* just logged a ${activity.activityType.toLowerCase()}\n*<${activityUrl}|${activity.activityName}>*`
+    : `:athletic_shoe: *${activity.athleteName}* just logged a ${activity.activityType.toLowerCase()}\n*${activity.activityName}*`;
+
+  const blocks: unknown[] = [
     {
       type: "section",
       text: {
         type: "mrkdwn",
-        text: `:athletic_shoe: *${activity.athleteName}* just logged a ${activity.activityType.toLowerCase()}\n*${activity.activityName}*`,
+        text: titleText,
       },
     },
     {
@@ -58,6 +80,26 @@ export function buildSlackMessage(activity: ClubActivity): {
       ],
     },
   ];
+
+  if (mapUrl) {
+    blocks.push({
+      type: "image",
+      image_url: mapUrl,
+      alt_text: `Route map for ${activity.activityName}`,
+    });
+  }
+
+  if (activityUrl) {
+    blocks.push({
+      type: "context",
+      elements: [
+        {
+          type: "mrkdwn",
+          text: `<${activityUrl}|View on Strava →>`,
+        },
+      ],
+    });
+  }
 
   return { text, blocks };
 }

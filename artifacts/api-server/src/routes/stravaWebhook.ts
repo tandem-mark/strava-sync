@@ -74,6 +74,7 @@ router.post("/strava/webhook", async (req, res) => {
       return;
     }
     const candidate = {
+      stravaActivityId: String(activity.id),
       athleteName: activity.athleteName,
       activityName: activity.activityName,
       activityType: activity.activityType,

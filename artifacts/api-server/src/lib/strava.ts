@@ -87,6 +87,8 @@ export async function listAthleteClubs(
 }
 
 export interface ClubActivity {
+  /** Only available for activities fetched by ID (webhook path); the club feed omits IDs. */
+  stravaActivityId?: string | null;
   athleteName: string;
   activityName: string;
   activityType: string;
@@ -139,6 +141,7 @@ export interface DetailedActivity {
   movingTimeSeconds: number;
   elapsedTimeSeconds: number;
   elevationGainMeters: number;
+  polyline: string | null;
 }
 
 export async function getActivityById(
@@ -155,6 +158,7 @@ export async function getActivityById(
     elapsed_time?: number;
     total_elevation_gain?: number;
     athlete?: { firstname?: string; lastname?: string };
+    map?: { summary_polyline?: string; polyline?: string };
   }>(token, `/activities/${encodeURIComponent(activityId)}`);
   return {
     id: a.id,
@@ -167,5 +171,6 @@ export async function getActivityById(
     movingTimeSeconds: a.moving_time ?? 0,
     elapsedTimeSeconds: a.elapsed_time ?? 0,
     elevationGainMeters: a.total_elevation_gain ?? 0,
+    polyline: a.map?.polyline || a.map?.summary_polyline || null,
   };
 }

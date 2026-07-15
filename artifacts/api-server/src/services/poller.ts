@@ -57,6 +57,7 @@ export async function postActivityIfNew(
       elapsedTimeSeconds: activity.elapsedTimeSeconds,
       elevationGainMeters: activity.elevationGainMeters,
       source,
+      stravaActivityId: activity.stravaActivityId ?? null,
     })
     .onConflictDoNothing({ target: postedRunsTable.fingerprint })
     .returning({ id: postedRunsTable.id });
