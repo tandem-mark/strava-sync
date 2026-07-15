@@ -132,6 +132,37 @@ export async function getClubActivities(
   }));
 }
 
+export interface OwnActivity {
+  id: number;
+  name: string;
+  distanceMeters: number;
+  movingTimeSeconds: number;
+  elapsedTimeSeconds: number;
+}
+
+/** Recent activities of the authenticated athlete — these DO include IDs. */
+export async function listOwnActivities(
+  token: string,
+  perPage = 50,
+): Promise<OwnActivity[]> {
+  const raw = await stravaGet<
+    Array<{
+      id: number;
+      name?: string;
+      distance?: number;
+      moving_time?: number;
+      elapsed_time?: number;
+    }>
+  >(token, `/athlete/activities?page=1&per_page=${perPage}`);
+  return raw.map((a) => ({
+    id: a.id,
+    name: a.name ?? "",
+    distanceMeters: a.distance ?? 0,
+    movingTimeSeconds: a.moving_time ?? 0,
+    elapsedTimeSeconds: a.elapsed_time ?? 0,
+  }));
+}
+
 export interface DetailedActivity {
   id: number;
   athleteName: string;

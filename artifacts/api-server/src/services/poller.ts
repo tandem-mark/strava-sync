@@ -2,7 +2,12 @@ import { createHash } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { db, botConfigTable, postedRunsTable } from "@workspace/db";
 import { logger } from "../lib/logger";
-import { getStravaToken, getClubActivities, type ClubActivity } from "../lib/strava";
+import {
+  getStravaToken,
+  getClubActivities,
+  listOwnActivities,
+  type ClubActivity,
+} from "../lib/strava";
 import { getSlackToken, postSlackMessage } from "../lib/slack";
 import { buildSlackMessage } from "./format";
 import { getBotConfig } from "./config";
@@ -113,6 +118,26 @@ export async function pollClubActivities(): Promise<PollOutcome> {
       ? activities.filter((a) => a.activityType.toLowerCase().includes("run"))
       : activities
   ).filter((a) => !isErrantActivity(a));
+
+  // The club feed omits activity IDs, but the authenticated athlete's own
+  // recent activities include them. Match feed entries against them (by
+  // name + distance + times) so those runs still get a Strava link + map.
+  try {
+    const own = await listOwnActivities(stravaToken);
+    const byKey = new Map(
+      own.map((o) => [
+        `${o.name}|${o.distanceMeters.toFixed(1)}|${o.movingTimeSeconds}|${o.elapsedTimeSeconds}`,
+        o.id,
+      ]),
+    );
+    for (const a of filtered) {
+      const key = `${a.activityName}|${a.distanceMeters.toFixed(1)}|${a.movingTimeSeconds}|${a.elapsedTimeSeconds}`;
+      const id = byKey.get(key);
+      if (id !== undefined) a.stravaActivityId = String(id);
+    }
+  } catch (err) {
+    logger.warn({ err }, "Could not match own activities for enrichment");
+  }
 
   // On the very first poll after boot with an empty table, backfill silently:
   // record existing feed items without posting, so we only announce new runs.
