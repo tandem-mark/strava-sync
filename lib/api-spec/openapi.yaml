@@ -10,6 +10,16 @@ servers:
 tags:
   - name: health
     description: Health operations
+  - name: config
+    description: Bot configuration
+  - name: status
+    description: Connection and poller status
+  - name: posts
+    description: Posted runs
+  - name: slack
+    description: Slack helpers
+  - name: strava
+    description: Strava helpers
 paths:
   /healthz:
     get:
@@ -24,6 +34,145 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+  /config:
+    get:
+      operationId: getConfig
+      tags: [config]
+      summary: Get bot configuration
+      responses:
+        "200":
+          description: Current configuration
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BotConfig"
+    put:
+      operationId: updateConfig
+      tags: [config]
+      summary: Update bot configuration
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BotConfigInput"
+      responses:
+        "200":
+          description: Updated configuration
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BotConfig"
+        "400":
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+  /status:
+    get:
+      operationId: getStatus
+      tags: [status]
+      summary: Get connection health and poller status
+      responses:
+        "200":
+          description: Status info
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BotStatus"
+  /poll-now:
+    post:
+      operationId: pollNow
+      tags: [status]
+      summary: Trigger an immediate poll of the Strava club feed
+      responses:
+        "200":
+          description: Poll result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PollResult"
+        "400":
+          description: Not configured
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+  /posts:
+    get:
+      operationId: listPosts
+      tags: [posts]
+      summary: List recently posted runs
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+      responses:
+        "200":
+          description: Recently posted runs, newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/PostedRun"
+  /posts/summary:
+    get:
+      operationId: getPostsSummary
+      tags: [posts]
+      summary: Summary stats of posted runs
+      responses:
+        "200":
+          description: Aggregate stats
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PostsSummary"
+  /slack/channels:
+    get:
+      operationId: listSlackChannels
+      tags: [slack]
+      summary: List Slack channels the bot can post to
+      responses:
+        "200":
+          description: Channels
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/SlackChannel"
+        "400":
+          description: Slack not connected
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+  /strava/clubs:
+    get:
+      operationId: listStravaClubs
+      tags: [strava]
+      summary: List Strava clubs of the connected athlete
+      responses:
+        "200":
+          description: Clubs
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/StravaClub"
+        "400":
+          description: Strava not connected
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
 components:
   schemas:
     HealthStatus:
@@ -33,4 +182,169 @@ components:
           type: string
       required:
         - status
-
+    ErrorMessage:
+      type: object
+      properties:
+        error:
+          type: string
+      required:
+        - error
+    BotConfig:
+      type: object
+      properties:
+        stravaClubId:
+          type: ["string", "null"]
+        stravaClubName:
+          type: ["string", "null"]
+        slackChannelId:
+          type: ["string", "null"]
+        slackChannelName:
+          type: ["string", "null"]
+        runsOnly:
+          type: boolean
+        pollingEnabled:
+          type: boolean
+        pollIntervalMinutes:
+          type: integer
+      required:
+        - stravaClubId
+        - stravaClubName
+        - slackChannelId
+        - slackChannelName
+        - runsOnly
+        - pollingEnabled
+        - pollIntervalMinutes
+    BotConfigInput:
+      type: object
+      properties:
+        stravaClubId:
+          type: ["string", "null"]
+        stravaClubName:
+          type: ["string", "null"]
+        slackChannelId:
+          type: ["string", "null"]
+        slackChannelName:
+          type: ["string", "null"]
+        runsOnly:
+          type: boolean
+        pollingEnabled:
+          type: boolean
+        pollIntervalMinutes:
+          type: integer
+          minimum: 2
+          maximum: 60
+    BotStatus:
+      type: object
+      properties:
+        stravaConnected:
+          type: boolean
+        slackConnected:
+          type: boolean
+        configured:
+          type: boolean
+        lastPollAt:
+          type: ["string", "null"]
+        lastPollError:
+          type: ["string", "null"]
+        lastPostAt:
+          type: ["string", "null"]
+        totalPosted:
+          type: integer
+      required:
+        - stravaConnected
+        - slackConnected
+        - configured
+        - lastPollAt
+        - lastPollError
+        - lastPostAt
+        - totalPosted
+    PollResult:
+      type: object
+      properties:
+        checked:
+          type: integer
+        posted:
+          type: integer
+      required:
+        - checked
+        - posted
+    PostedRun:
+      type: object
+      properties:
+        id:
+          type: integer
+        athleteName:
+          type: string
+        activityName:
+          type: string
+        activityType:
+          type: string
+        distanceMeters:
+          type: number
+        movingTimeSeconds:
+          type: integer
+        elapsedTimeSeconds:
+          type: integer
+        elevationGainMeters:
+          type: number
+        source:
+          type: string
+          enum: [poll, webhook]
+        postedAt:
+          type: string
+      required:
+        - id
+        - athleteName
+        - activityName
+        - activityType
+        - distanceMeters
+        - movingTimeSeconds
+        - elapsedTimeSeconds
+        - elevationGainMeters
+        - source
+        - postedAt
+    PostsSummary:
+      type: object
+      properties:
+        totalPosted:
+          type: integer
+        totalDistanceMeters:
+          type: number
+        totalMovingTimeSeconds:
+          type: integer
+        distinctAthletes:
+          type: integer
+        postedLast7Days:
+          type: integer
+      required:
+        - totalPosted
+        - totalDistanceMeters
+        - totalMovingTimeSeconds
+        - distinctAthletes
+        - postedLast7Days
+    SlackChannel:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        isPrivate:
+          type: boolean
+      required:
+        - id
+        - name
+        - isPrivate
+    StravaClub:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        memberCount:
+          type: ["integer", "null"]
+      required:
+        - id
+        - name
+        - memberCount

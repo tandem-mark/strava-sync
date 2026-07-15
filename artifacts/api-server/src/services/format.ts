@@ -1,0 +1,62 @@
+import type { ClubActivity } from "../lib/strava";
+
+function formatDistance(meters: number): string {
+  return `${(meters / 1000).toFixed(2)} km`;
+}
+
+function formatDuration(totalSeconds: number): string {
+  const h = Math.floor(totalSeconds / 3600);
+  const m = Math.floor((totalSeconds % 3600) / 60);
+  const s = totalSeconds % 60;
+  if (h > 0) return `${h}h ${m}m ${s}s`;
+  if (m > 0) return `${m}m ${s}s`;
+  return `${s}s`;
+}
+
+function formatPace(meters: number, seconds: number): string | null {
+  if (meters < 100 || seconds <= 0) return null;
+  const secPerKm = seconds / (meters / 1000);
+  const m = Math.floor(secPerKm / 60);
+  const s = Math.round(secPerKm % 60);
+  return `${m}:${String(s).padStart(2, "0")} /km`;
+}
+
+export function buildSlackMessage(activity: ClubActivity): {
+  text: string;
+  blocks: unknown[];
+} {
+  const distance = formatDistance(activity.distanceMeters);
+  const duration = formatDuration(activity.movingTimeSeconds);
+  const pace = formatPace(activity.distanceMeters, activity.movingTimeSeconds);
+  const elevation =
+    activity.elevationGainMeters > 0
+      ? `${Math.round(activity.elevationGainMeters)} m elevation`
+      : null;
+
+  const statParts = [distance, duration];
+  if (pace) statParts.push(pace);
+  if (elevation) statParts.push(elevation);
+
+  const text = `${activity.athleteName} just logged a ${activity.activityType.toLowerCase()}: ${activity.activityName} — ${statParts.join(" | ")}`;
+
+  const blocks = [
+    {
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        text: `:athletic_shoe: *${activity.athleteName}* just logged a ${activity.activityType.toLowerCase()}\n*${activity.activityName}*`,
+      },
+    },
+    {
+      type: "context",
+      elements: [
+        {
+          type: "mrkdwn",
+          text: statParts.join("  •  "),
+        },
+      ],
+    },
+  ];
+
+  return { text, blocks };
+}

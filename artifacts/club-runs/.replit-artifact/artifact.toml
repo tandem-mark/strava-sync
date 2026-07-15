@@ -1,0 +1,31 @@
+kind = "web"
+previewPath = "/"
+title = "Club Runs to Slack"
+version = "1.0.0"
+id = "artifacts/club-runs"
+router = "path"
+
+[[integratedSkills]]
+name = "react-vite"
+version = "1.0.0"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 24414
+
+[services.development]
+run = "pnpm --filter @workspace/club-runs run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/club-runs", "run", "build" ]
+publicDir = "artifacts/club-runs/dist/public"
+serve = "static"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "24414"
+BASE_PATH = "/"
