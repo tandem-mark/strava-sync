@@ -135,6 +135,32 @@ async function refreshAthleteToken(
   return data.access_token;
 }
 
+/**
+ * Athlete display name in the club feed's "First L." short form, or null
+ * if the athlete has not authorized. Used so webhook posts carry the same
+ * name (and therefore the same dedup fingerprint) as poll posts.
+ */
+export async function getAthleteShortName(
+  athleteId: string,
+): Promise<string | null> {
+  const [row] = await db
+    .select({ name: stravaAthletesTable.name })
+    .from(stravaAthletesTable)
+    .where(eq(stravaAthletesTable.athleteId, athleteId))
+    .limit(1);
+  if (!row) return null;
+  return toShortName(row.name);
+}
+
+/** "Mark Mulder" -> "Mark M." (club-feed display format). */
+export function toShortName(fullName: string): string {
+  const parts = fullName.trim().split(/\s+/);
+  if (parts.length < 2) return fullName.trim();
+  const first = parts.slice(0, -1).join(" ");
+  const last = parts[parts.length - 1]!;
+  return `${first} ${last[0]}.`;
+}
+
 /** Valid access token for one athlete (refreshing if needed), or null. */
 export async function getAthleteToken(
   athleteId: string,

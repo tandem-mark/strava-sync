@@ -10,7 +10,7 @@ import {
   getAthleteProfile,
   type ClubActivity,
 } from "../lib/strava";
-import { listAthletesWithTokens } from "../lib/stravaAthletes";
+import { listAthletesWithTokens, toShortName } from "../lib/stravaAthletes";
 import { getSlackToken, postSlackMessage } from "../lib/slack";
 import { buildSlackMessage } from "./format";
 import { getBotConfig } from "./config";
@@ -142,13 +142,9 @@ export async function pollClubActivities(): Promise<PollOutcome> {
       // form for this token's owner so the match key includes athlete
       // identity and cannot cross runners with identical run stats.
       const profile = await getAthleteProfile(token);
-      const shortName = [
-        profile.firstname,
-        profile.lastname ? `${profile.lastname[0]}.` : "",
-      ]
-        .filter(Boolean)
-        .join(" ")
-        .trim();
+      const shortName = toShortName(
+        [profile.firstname, profile.lastname].filter(Boolean).join(" "),
+      );
       for (const o of await listOwnActivities(token)) {
         byKey.set(
           `${shortName}|${o.name}|${o.distanceMeters.toFixed(1)}|${o.movingTimeSeconds}|${o.elapsedTimeSeconds}`,

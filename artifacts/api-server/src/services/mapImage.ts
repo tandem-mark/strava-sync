@@ -1,4 +1,5 @@
-import sharp from "sharp";
+import sharp, { type OverlayOptions } from "sharp";
+import { logger } from "../lib/logger";
 
 /** Decode a Google/Strava encoded polyline into [lat, lng] pairs. */
 export function decodePolyline(encoded: string): Array<[number, number]> {
@@ -26,13 +27,60 @@ export function decodePolyline(encoded: string): Array<[number, number]> {
   return points;
 }
 
-const WIDTH = 640;
-const HEIGHT = 400;
-const PADDING = 32;
+// 40% smaller than the original 640x400.
+const WIDTH = 384;
+const HEIGHT = 240;
+const PADDING = 24;
+const TILE_SIZE = 256;
+const MAX_ZOOM = 17;
+const OSM_TILE_URL = "https://tile.openstreetmap.org";
+
+// Web Mercator: lat/lng -> global pixel coordinates at a given zoom.
+function toGlobalPx(lat: number, lng: number, zoom: number): [number, number] {
+  const scale = TILE_SIZE * 2 ** zoom;
+  const x = ((lng + 180) / 360) * scale;
+  const latR = (lat * Math.PI) / 180;
+  const y =
+    ((1 - Math.log(Math.tan(latR) + 1 / Math.cos(latR)) / Math.PI) / 2) * scale;
+  return [x, y];
+}
+
+function pickZoom(points: Array<[number, number]>): number {
+  const innerW = WIDTH - PADDING * 2;
+  const innerH = HEIGHT - PADDING * 2;
+  for (let zoom = MAX_ZOOM; zoom >= 1; zoom -= 1) {
+    const px = points.map(([la, ln]) => toGlobalPx(la, ln, zoom));
+    const xs = px.map((p) => p[0]);
+    const ys = px.map((p) => p[1]);
+    const spanX = Math.max(...xs) - Math.min(...xs);
+    const spanY = Math.max(...ys) - Math.min(...ys);
+    if (spanX <= innerW && spanY <= innerH) return zoom;
+  }
+  return 1;
+}
+
+async function fetchTile(
+  zoom: number,
+  x: number,
+  y: number,
+): Promise<Buffer | null> {
+  const max = 2 ** zoom;
+  if (y < 0 || y >= max) return null;
+  const wrappedX = ((x % max) + max) % max;
+  try {
+    const res = await fetch(`${OSM_TILE_URL}/${zoom}/${wrappedX}/${y}.png`, {
+      headers: { "User-Agent": "club-runs-slack-bot (Replit app)" },
+    });
+    if (!res.ok) return null;
+    return Buffer.from(await res.arrayBuffer());
+  } catch {
+    return null;
+  }
+}
 
 /**
- * Render a route polyline into a PNG thumbnail (route line on a plain
- * background — no external map-tile service or API key required).
+ * Render a route polyline onto real OpenStreetMap tiles as a PNG thumbnail.
+ * Falls back to a plain background if tiles cannot be fetched.
  */
 export async function renderRoutePng(encodedPolyline: string): Promise<Buffer> {
   const points = decodePolyline(encodedPolyline);
@@ -40,41 +88,84 @@ export async function renderRoutePng(encodedPolyline: string): Promise<Buffer> {
     throw new Error("Polyline has too few points to render");
   }
 
-  // Project lat/lng to x/y. Use a simple equirectangular projection with
-  // longitude scaled by cos(mean latitude) so routes are not stretched.
-  const meanLat =
-    (points.reduce((sum, p) => sum + p[0], 0) / points.length) * (Math.PI / 180);
-  const lngScale = Math.cos(meanLat);
-  const projected = points.map(([la, ln]) => [ln * lngScale, -la] as const);
+  const zoom = pickZoom(points);
+  const px = points.map(([la, ln]) => toGlobalPx(la, ln, zoom));
+  const xs = px.map((p) => p[0]);
+  const ys = px.map((p) => p[1]);
+  const centerX = (Math.min(...xs) + Math.max(...xs)) / 2;
+  const centerY = (Math.min(...ys) + Math.max(...ys)) / 2;
+  const left = centerX - WIDTH / 2;
+  const top = centerY - HEIGHT / 2;
 
-  const xs = projected.map((p) => p[0]);
-  const ys = projected.map((p) => p[1]);
-  const minX = Math.min(...xs);
-  const maxX = Math.max(...xs);
-  const minY = Math.min(...ys);
-  const maxY = Math.max(...ys);
-  const spanX = maxX - minX || 1e-9;
-  const spanY = maxY - minY || 1e-9;
+  // Fetch the tiles covering the viewport and composite them.
+  const tileMinX = Math.floor(left / TILE_SIZE);
+  const tileMaxX = Math.floor((left + WIDTH) / TILE_SIZE);
+  const tileMinY = Math.floor(top / TILE_SIZE);
+  const tileMaxY = Math.floor((top + HEIGHT) / TILE_SIZE);
 
-  const innerW = WIDTH - PADDING * 2;
-  const innerH = HEIGHT - PADDING * 2;
-  const scale = Math.min(innerW / spanX, innerH / spanY);
-  const offsetX = PADDING + (innerW - spanX * scale) / 2;
-  const offsetY = PADDING + (innerH - spanY * scale) / 2;
+  // Stitch tiles onto a canvas covering the whole tile grid, then crop to
+  // the viewport (sharp composites must fit fully inside the canvas).
+  const gridW = (tileMaxX - tileMinX + 1) * TILE_SIZE;
+  const gridH = (tileMaxY - tileMinY + 1) * TILE_SIZE;
+  const cropLeft = Math.round(left - tileMinX * TILE_SIZE);
+  const cropTop = Math.round(top - tileMinY * TILE_SIZE);
 
-  const toSvg = ([px, py]: readonly [number, number]) =>
-    `${((px - minX) * scale + offsetX).toFixed(1)},${((py - minY) * scale + offsetY).toFixed(1)}`;
+  const tileJobs: Array<Promise<OverlayOptions | null>> = [];
+  for (let tx = tileMinX; tx <= tileMaxX; tx += 1) {
+    for (let ty = tileMinY; ty <= tileMaxY; ty += 1) {
+      tileJobs.push(
+        fetchTile(zoom, tx, ty).then((buf) =>
+          buf
+            ? {
+                input: buf,
+                left: (tx - tileMinX) * TILE_SIZE,
+                top: (ty - tileMinY) * TILE_SIZE,
+              }
+            : null,
+        ),
+      );
+    }
+  }
+  const tiles = (await Promise.all(tileJobs)).filter(
+    (t): t is OverlayOptions => t !== null,
+  );
+  if (tiles.length === 0) {
+    logger.warn("No OSM tiles fetched; rendering route on plain background");
+  }
 
-  const path = projected.map(toSvg).join(" ");
-  const [startX, startY] = toSvg(projected[0]!).split(",");
-  const [endX, endY] = toSvg(projected[projected.length - 1]!).split(",");
+  const basemap = await sharp({
+    create: {
+      width: gridW,
+      height: gridH,
+      channels: 3,
+      background: { r: 245, g: 243, b: 240 },
+    },
+  })
+    .composite(tiles)
+    .png()
+    .toBuffer();
+  const viewport = await sharp(basemap)
+    .extract({ left: cropLeft, top: cropTop, width: WIDTH, height: HEIGHT })
+    .png()
+    .toBuffer();
 
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${HEIGHT}" viewBox="0 0 ${WIDTH} ${HEIGHT}">
-  <rect width="${WIDTH}" height="${HEIGHT}" fill="#f5f3f0"/>
-  <polyline points="${path}" fill="none" stroke="#fc4c02" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="${startX}" cy="${startY}" r="7" fill="#2e7d32" stroke="#ffffff" stroke-width="2"/>
-  <circle cx="${endX}" cy="${endY}" r="7" fill="#c62828" stroke="#ffffff" stroke-width="2"/>
+  const toLocal = ([gx, gy]: [number, number]) =>
+    `${(gx - left).toFixed(1)},${(gy - top).toFixed(1)}`;
+  const path = px.map(toLocal).join(" ");
+  const [startX, startY] = toLocal(px[0]!).split(",");
+  const [endX, endY] = toLocal(px[px.length - 1]!).split(",");
+
+  const overlaySvg = `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${HEIGHT}" viewBox="0 0 ${WIDTH} ${HEIGHT}">
+  <polyline points="${path}" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
+  <polyline points="${path}" fill="none" stroke="#fc4c02" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="${startX}" cy="${startY}" r="5" fill="#2e7d32" stroke="#ffffff" stroke-width="1.5"/>
+  <circle cx="${endX}" cy="${endY}" r="5" fill="#c62828" stroke="#ffffff" stroke-width="1.5"/>
+  <rect x="${WIDTH - 118}" y="${HEIGHT - 16}" width="118" height="16" fill="#ffffff" opacity="0.75"/>
+  <text x="${WIDTH - 4}" y="${HEIGHT - 4}" text-anchor="end" font-family="sans-serif" font-size="10" fill="#333333">© OpenStreetMap</text>
 </svg>`;
 
-  return sharp(Buffer.from(svg)).png().toBuffer();
+  return sharp(viewport)
+    .composite([{ input: Buffer.from(overlaySvg), left: 0, top: 0 }])
+    .png()
+    .toBuffer();
 }

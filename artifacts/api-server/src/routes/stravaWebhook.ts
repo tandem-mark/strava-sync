@@ -2,7 +2,11 @@ import { Router, type IRouter } from "express";
 import { logger } from "../lib/logger";
 import { randomBytes } from "node:crypto";
 import { getStravaToken, getActivityById, getAthleteProfile } from "../lib/strava";
-import { getAthleteToken } from "../lib/stravaAthletes";
+import {
+  getAthleteToken,
+  getAthleteShortName,
+  toShortName,
+} from "../lib/stravaAthletes";
 import { getBotConfig } from "../services/config";
 import { postActivityIfNew, isErrantActivity } from "../services/poller";
 
@@ -96,6 +100,26 @@ router.post("/strava/webhook", async (req, res) => {
     }
     if (!token || !event.object_id) return;
     const activity = await getActivityById(token, String(event.object_id));
+
+    // The by-ID activity fetch does NOT include the athlete's name, so
+    // resolve it from our records in the club feed's "First L." format.
+    // This must match the poll path exactly — the dedup fingerprint
+    // includes the name, and a mismatch causes double-posting.
+    let athleteName = await getAthleteShortName(ownerId);
+    if (!athleteName) {
+      try {
+        const profile = await getAthleteProfile(token);
+        athleteName = toShortName(
+          [profile.firstname, profile.lastname].filter(Boolean).join(" "),
+        );
+      } catch {
+        athleteName = null;
+      }
+    }
+    if (!athleteName) {
+      logger.warn({ ownerId }, "Skipping webhook event: no athlete name");
+      return;
+    }
     const config = await getBotConfig();
     if (
       config.runsOnly &&
@@ -105,7 +129,7 @@ router.post("/strava/webhook", async (req, res) => {
     }
     const candidate = {
       stravaActivityId: String(activity.id),
-      athleteName: activity.athleteName,
+      athleteName,
       activityName: activity.activityName,
       activityType: activity.activityType,
       distanceMeters: activity.distanceMeters,
