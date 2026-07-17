@@ -28,7 +28,7 @@ import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Save, AlertCircle, Copy } from "lucide-react";
+import { Save, AlertCircle, Copy, ExternalLink } from "lucide-react";
 
 const configSchema = z.object({
   stravaClubId: z.string().min(1, "Club selection is required").nullable(),
@@ -352,13 +352,15 @@ function ConfigForm({
               and route map in Slack. Share this link with your club:
             </CardDescription>
           </CardHeader>
-          <CardContent className="flex items-center gap-2">
-            <Input
-              readOnly
-              value={getAuthorizeUrl()}
-              className="font-mono text-xs"
-              onFocus={(e) => e.currentTarget.select()}
-            />
+          <CardContent className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              onClick={() => {
+                window.open(getAuthorizeUrl(), "_blank", "noopener,noreferrer");
+              }}
+            >
+              <ExternalLink className="w-4 h-4 mr-2" /> Authorize with Strava
+            </Button>
             <Button
               type="button"
               variant="outline"
@@ -367,7 +369,7 @@ function ConfigForm({
                 toast.success("Link copied to clipboard");
               }}
             >
-              <Copy className="w-4 h-4 mr-2" /> Copy
+              <Copy className="w-4 h-4 mr-2" /> Copy link
             </Button>
           </CardContent>
         </Card>
