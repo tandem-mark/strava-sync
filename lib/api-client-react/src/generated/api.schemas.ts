@@ -68,7 +68,7 @@ export type PostedRunSource = typeof PostedRunSource[keyof typeof PostedRunSourc
 
 export const PostedRunSource = {
   poll: 'poll',
-  webhook: 'webhook',
+  direct: 'direct',
 } as const;
 
 export interface PostedRun {

@@ -103,7 +103,7 @@ export const ListPostsResponseItem = zod.object({
   "movingTimeSeconds": zod.number(),
   "elapsedTimeSeconds": zod.number(),
   "elevationGainMeters": zod.number(),
-  "source": zod.enum(['poll', 'webhook']),
+  "source": zod.enum(['poll', 'direct']),
   "postedAt": zod.string()
 })
 export const ListPostsResponse = zod.array(ListPostsResponseItem)
