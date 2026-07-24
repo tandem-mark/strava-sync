@@ -44,6 +44,14 @@ export function buildSlackMessage(activity: ClubActivity): {
   const statParts = [distance, duration];
   if (pace) statParts.push(pace);
   if (elevation) statParts.push(elevation);
+  if (activity.startDate) {
+    // <!date> renders in each reader's local timezone.
+    const epoch = Math.floor(activity.startDate.getTime() / 1000);
+    const fallback = activity.startDate.toUTCString();
+    statParts.push(
+      `<!date^${epoch}^{date_short_pretty} at {time}|${fallback}>`,
+    );
+  }
 
   const text = `${activity.athleteName} just logged a ${activity.activityType.toLowerCase()}: ${activity.activityName} — ${statParts.join(" | ")}`;
 
@@ -53,8 +61,10 @@ export function buildSlackMessage(activity: ClubActivity): {
     ? `https://www.strava.com/activities/${activity.stravaActivityId}`
     : null;
   const base = publicBaseUrl();
+  // Only attach a map when we actually have a route — Slack validates
+  // image URLs at post time and rejects the whole message otherwise.
   const mapUrl =
-    activity.stravaActivityId && base
+    activity.stravaActivityId && base && activity.polyline
       ? `${base}/api/map/${activity.stravaActivityId}.png`
       : null;
 

@@ -2,7 +2,7 @@ import { useListPosts, getListPostsQueryKey } from "@workspace/api-client-react"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { formatDistance, formatPace, formatDuration, formatElevation } from "@/lib/format";
 import { Activity, Clock, Mountain, ArrowUpRight } from "lucide-react";
-import { formatDistanceToNow } from "date-fns";
+import { format, formatDistanceToNow } from "date-fns";
 
 export function RunFeed() {
   const { data: posts, isLoading } = useListPosts(
@@ -54,7 +54,9 @@ export function RunFeed() {
                       {run.activityName}
                     </h3>
                     <p className="text-sm text-muted-foreground mt-0.5">
-                      {run.athleteName} • {formatDistanceToNow(new Date(run.postedAt), { addSuffix: true })}
+                      {run.athleteName} • {run.startDate
+                        ? format(new Date(run.startDate), "EEE, MMM d 'at' HH:mm")
+                        : `${formatDistanceToNow(new Date(run.postedAt), { addSuffix: true })}`}
                     </p>
                   </div>
                   <div className="hidden md:flex items-center px-2 py-1 bg-muted rounded text-xs font-medium text-muted-foreground">

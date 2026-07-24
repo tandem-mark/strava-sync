@@ -302,6 +302,10 @@ components:
         source:
           type: string
           enum: [poll, direct]
+        startDate:
+          type: string
+          nullable: true
+          description: When the activity actually started (null for club-feed runs, which have no timestamps).
         postedAt:
           type: string
       required:

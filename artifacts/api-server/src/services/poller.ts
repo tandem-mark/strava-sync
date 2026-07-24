@@ -76,6 +76,7 @@ export async function postActivityIfNew(
       source,
       stravaActivityId: activity.stravaActivityId ?? null,
       polyline: activity.polyline ?? null,
+      startDate: activity.startDate ?? null,
     })
     .onConflictDoNothing({ target: postedRunsTable.fingerprint })
     .returning({ id: postedRunsTable.id });
@@ -200,6 +201,7 @@ export async function pollClubActivities(
           elapsedTimeSeconds: o.elapsedTimeSeconds,
           elevationGainMeters: o.elevationGainMeters,
           polyline: o.polyline,
+          startDate: o.startDate,
           endMs: startMs + o.elapsedTimeSeconds * 1000,
         };
         if (
@@ -212,7 +214,10 @@ export async function pollClubActivities(
         directCandidates.push(candidate);
       }
     } catch (err) {
-      logger.warn({ err }, "Could not list an athlete's own activities");
+      logger.warn(
+        { err },
+        "Could not list an athlete's own activities (token may lack the activity:read scope — ask the athlete to re-authorize)",
+      );
     }
   }
 
@@ -227,10 +232,18 @@ export async function pollClubActivities(
     // Strava ID we have already announced under an earlier title.
     if (await alreadyPostedById(candidate.stravaActivityId!)) continue;
     const { endMs: _end, ...activity } = candidate;
-    const isNew = await postActivityIfNew(activity, "direct", {
-      skipSlackPost: silentBackfill,
-    });
-    if (isNew && !silentBackfill) posted += 1;
+    try {
+      const isNew = await postActivityIfNew(activity, "direct", {
+        skipSlackPost: silentBackfill,
+      });
+      if (isNew && !silentBackfill) posted += 1;
+    } catch (err) {
+      // One failed Slack post must not abort the rest of the sync.
+      logger.warn(
+        { err, activityId: candidate.stravaActivityId },
+        "Failed to post a run; continuing with the rest",
+      );
+    }
   }
 
   // ---------------------------------------------------------------------
@@ -270,8 +283,15 @@ export async function pollClubActivities(
       firstSeenAt = row?.firstSeenAt;
     }
     if (!firstSeenAt || now - firstSeenAt.getTime() < POST_DELAY_MS) continue;
-    const isNew = await postActivityIfNew(activity, "poll");
-    if (isNew) posted += 1;
+    try {
+      const isNew = await postActivityIfNew(activity, "poll");
+      if (isNew) posted += 1;
+    } catch (err) {
+      logger.warn(
+        { err, athleteName: activity.athleteName },
+        "Failed to post a club-feed run; continuing with the rest",
+      );
+    }
   }
 
   // Drop stale first-seen records (title edits orphan the old fingerprint).

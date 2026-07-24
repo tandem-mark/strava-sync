@@ -17,5 +17,7 @@ export interface PostedRun {
   elapsedTimeSeconds: number;
   elevationGainMeters: number;
   source: PostedRunSource;
+  /** When the activity actually started (null for club-feed runs, which have no timestamps). */
+  startDate?: string | null;
   postedAt: string;
 }

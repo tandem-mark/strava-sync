@@ -98,6 +98,8 @@ export interface ClubActivity {
   elevationGainMeters: number;
   /** Encoded route polyline, when known (webhook / enrichment path). */
   polyline?: string | null;
+  /** Activity start time, when known (direct path); the club feed omits it. */
+  startDate?: Date | null;
 }
 
 interface RawClubActivity {

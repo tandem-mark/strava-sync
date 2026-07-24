@@ -108,6 +108,7 @@ export const ListPostsResponseItem = zod.object({
   "elapsedTimeSeconds": zod.number(),
   "elevationGainMeters": zod.number(),
   "source": zod.enum(['poll', 'direct']),
+  "startDate": zod.string().nullish().describe('When the activity actually started (null for club-feed runs, which have no timestamps).'),
   "postedAt": zod.string()
 })
 export const ListPostsResponse = zod.array(ListPostsResponseItem)

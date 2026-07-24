@@ -24,6 +24,7 @@ router.get("/posts", async (req, res) => {
       elapsedTimeSeconds: r.elapsedTimeSeconds,
       elevationGainMeters: r.elevationGainMeters,
       source: r.source,
+      startDate: r.startDate ? r.startDate.toISOString() : null,
       postedAt: r.postedAt.toISOString(),
     })),
   );
