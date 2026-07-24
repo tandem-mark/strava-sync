@@ -119,9 +119,9 @@ export function StatusPanel() {
 
       <Card className="flex flex-col justify-center border-dashed bg-muted/30">
         <CardContent className="pt-6">
-          <div className="flex gap-2">
+          <div className="flex flex-col gap-2">
             <Button 
-              className="flex-1 font-semibold" 
+              className="w-full font-semibold" 
               onClick={handlePoll} 
               disabled={!isFullyConnected || isPolling}
             >
@@ -129,7 +129,7 @@ export function StatusPanel() {
               Force Sync
             </Button>
             <Select value={lookbackDays} onValueChange={setLookbackDays}>
-              <SelectTrigger className="w-[110px]" aria-label="Sync lookback">
+              <SelectTrigger className="w-full" aria-label="Sync lookback">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
