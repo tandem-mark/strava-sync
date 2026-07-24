@@ -77,6 +77,10 @@ export const GetStatusResponse = zod.object({
 /**
  * @summary Trigger an immediate poll of the Strava club feed
  */
+export const PollNowBody = zod.object({
+  "lookbackDays": zod.number().optional().describe('How many days back to sync authorized athletes\' activities (1-30). Defaults to 2 days.')
+})
+
 export const PollNowResponse = zod.object({
   "checked": zod.number(),
   "posted": zod.number()

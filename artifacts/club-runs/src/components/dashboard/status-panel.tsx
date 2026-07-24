@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Activity, RefreshCw, AlertTriangle, CheckCircle2 } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import { toast } from "sonner";
@@ -12,6 +13,7 @@ import { useState } from "react";
 export function StatusPanel() {
   const queryClient = useQueryClient();
   const [isPolling, setIsPolling] = useState(false);
+  const [lookbackDays, setLookbackDays] = useState("14");
 
   const { data: status } = useGetStatus({
     query: {
@@ -30,7 +32,7 @@ export function StatusPanel() {
 
   const handlePoll = () => {
     setIsPolling(true);
-    pollNow.mutate(undefined, {
+    pollNow.mutate({ data: { lookbackDays: Number(lookbackDays) } }, {
       onSuccess: (result) => {
         toast.success(`Poll complete`, {
           description: `Checked ${result.checked} activities, posted ${result.posted} new runs.`
@@ -117,16 +119,29 @@ export function StatusPanel() {
 
       <Card className="flex flex-col justify-center border-dashed bg-muted/30">
         <CardContent className="pt-6">
-          <Button 
-            className="w-full font-semibold" 
-            onClick={handlePoll} 
-            disabled={!isFullyConnected || isPolling}
-          >
-            <RefreshCw className={`mr-2 h-4 w-4 ${isPolling ? 'animate-spin' : ''}`} />
-            Force Sync
-          </Button>
+          <div className="flex gap-2">
+            <Button 
+              className="flex-1 font-semibold" 
+              onClick={handlePoll} 
+              disabled={!isFullyConnected || isPolling}
+            >
+              <RefreshCw className={`mr-2 h-4 w-4 ${isPolling ? 'animate-spin' : ''}`} />
+              Force Sync
+            </Button>
+            <Select value={lookbackDays} onValueChange={setLookbackDays}>
+              <SelectTrigger className="w-[110px]" aria-label="Sync lookback">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="2">2 days</SelectItem>
+                <SelectItem value="7">1 week</SelectItem>
+                <SelectItem value="14">2 weeks</SelectItem>
+                <SelectItem value="30">30 days</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
           <p className="text-center text-xs text-muted-foreground mt-3">
-            Manually trigger feed check
+            Manually sync runs from the selected period
           </p>
         </CardContent>
       </Card>

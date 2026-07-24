@@ -12,6 +12,7 @@ export * from './botStatus';
 export * from './errorMessage';
 export * from './healthStatus';
 export * from './listPostsParams';
+export * from './pollRequest';
 export * from './pollResult';
 export * from './postedRun';
 export * from './postedRunSource';

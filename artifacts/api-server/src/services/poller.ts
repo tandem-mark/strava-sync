@@ -117,7 +117,20 @@ async function alreadyPostedById(activityId: string): Promise<boolean> {
   return rows.length > 0;
 }
 
-export async function pollClubActivities(): Promise<PollOutcome> {
+export interface PollOptions {
+  /** Override the direct-feed lookback window (defaults to 48 hours). */
+  lookbackMs?: number;
+  /**
+   * Manual (Force Sync) polls always post — they never silently backfill,
+   * even on the first poll after boot with an empty table.
+   */
+  manual?: boolean;
+}
+
+export async function pollClubActivities(
+  options: PollOptions = {},
+): Promise<PollOutcome> {
+  const directWindowMs = options.lookbackMs ?? DIRECT_WINDOW_MS;
   const config = await getBotConfig();
   if (!config.stravaClubId) {
     throw new Error("No Strava club configured");
@@ -139,7 +152,7 @@ export async function pollClubActivities(): Promise<PollOutcome> {
   const [{ count }] = (await db
     .select({ count: sql<number>`count(*)::int` })
     .from(postedRunsTable)) as [{ count: number }];
-  const silentBackfill = firstPollAfterBoot && count === 0;
+  const silentBackfill = !options.manual && firstPollAfterBoot && count === 0;
   firstPollAfterBoot = false;
 
   const now = Date.now();
@@ -171,10 +184,12 @@ export async function pollClubActivities(): Promise<PollOutcome> {
         [profile.firstname, profile.lastname].filter(Boolean).join(" "),
       );
       directShortNames.add(shortName);
-      for (const o of await listOwnActivities(token)) {
+      for (const o of await listOwnActivities(token, {
+        sinceMs: now - directWindowMs,
+      })) {
         if (!o.startDate) continue;
         const startMs = o.startDate.getTime();
-        if (startMs < now - DIRECT_WINDOW_MS) continue;
+        if (startMs < now - directWindowMs) continue;
         const candidate: DirectCandidate = {
           stravaActivityId: String(o.id),
           athleteName: shortName,

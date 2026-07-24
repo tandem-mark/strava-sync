@@ -86,6 +86,12 @@ paths:
       operationId: pollNow
       tags: [status]
       summary: Trigger an immediate poll of the Strava club feed
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PollRequest"
       responses:
         "200":
           description: Poll result
@@ -258,6 +264,12 @@ components:
         - lastPollError
         - lastPostAt
         - totalPosted
+    PollRequest:
+      type: object
+      properties:
+        lookbackDays:
+          type: number
+          description: How many days back to sync authorized athletes' activities (1-30). Defaults to 2 days.
     PollResult:
       type: object
       properties:

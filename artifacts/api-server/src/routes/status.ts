@@ -33,9 +33,19 @@ router.get("/status", async (_req, res) => {
   });
 });
 
-router.post("/poll-now", async (_req, res) => {
+router.post("/poll-now", async (req, res) => {
   try {
-    const result = await pollClubActivities();
+    const rawDays = req.body?.lookbackDays;
+    const days =
+      typeof rawDays === "number" && Number.isFinite(rawDays)
+        ? Math.min(30, Math.max(1, rawDays))
+        : undefined;
+    const result = await pollClubActivities({
+      manual: true,
+      ...(days !== undefined
+        ? { lookbackMs: days * 24 * 60 * 60 * 1000 }
+        : {}),
+    });
     res.json(result);
   } catch (err) {
     res

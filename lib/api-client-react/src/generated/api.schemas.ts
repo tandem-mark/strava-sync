@@ -58,6 +58,11 @@ export interface BotStatus {
   totalPosted: number;
 }
 
+export interface PollRequest {
+  /** How many days back to sync authorized athletes' activities (1-30). Defaults to 2 days. */
+  lookbackDays?: number;
+}
+
 export interface PollResult {
   checked: number;
   posted: number;

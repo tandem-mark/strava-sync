@@ -26,6 +26,7 @@ import type {
   ErrorMessage,
   HealthStatus,
   ListPostsParams,
+  PollRequest,
   PollResult,
   PostedRun,
   PostsSummary,
@@ -374,14 +375,14 @@ export const getPollNowUrl = () => {
 /**
  * @summary Trigger an immediate poll of the Strava club feed
  */
-export const pollNow = async ( options?: RequestInit): Promise<PollResult> => {
+export const pollNow = async (pollRequest?: PollRequest, options?: RequestInit): Promise<PollResult> => {
 
   return customFetch<PollResult>(getPollNowUrl(),
   {
     ...options,
-    method: 'POST'
-
-
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(pollRequest)
   }
 );}
 
@@ -390,8 +391,8 @@ export const pollNow = async ( options?: RequestInit): Promise<PollResult> => {
 
 
 export const getPollNowMutationOptions = <TError = ErrorType<ErrorMessage>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof pollNow>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
-): UseMutationOptions<Awaited<ReturnType<typeof pollNow>>, TError,void, TContext> => {
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof pollNow>>, TError,{data?: BodyType<PollRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof pollNow>>, TError,{data?: BodyType<PollRequest>}, TContext> => {
 
 const mutationKey = ['pollNow'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
@@ -403,10 +404,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof pollNow>>, void> = () => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof pollNow>>, {data?: BodyType<PollRequest>}> = (props) => {
+          const {data} = props ?? {};
 
-
-          return  pollNow(requestOptions)
+          return  pollNow(data,requestOptions)
         }
 
 
@@ -417,18 +418,18 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
   return  { mutationFn, ...mutationOptions }}
 
     export type PollNowMutationResult = NonNullable<Awaited<ReturnType<typeof pollNow>>>
-
+    export type PollNowMutationBody = BodyType<PollRequest> | undefined
     export type PollNowMutationError = ErrorType<ErrorMessage>
 
     /**
  * @summary Trigger an immediate poll of the Strava club feed
  */
 export const usePollNow = <TError = ErrorType<ErrorMessage>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof pollNow>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof pollNow>>, TError,{data?: BodyType<PollRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}
  ): UseMutationResult<
         Awaited<ReturnType<typeof pollNow>>,
         TError,
-        void,
+        {data?: BodyType<PollRequest>},
         TContext
       > => {
       return useMutation(getPollNowMutationOptions(options));

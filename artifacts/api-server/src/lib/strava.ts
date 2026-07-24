@@ -169,8 +169,12 @@ export interface OwnActivity {
 /** Recent activities of the authenticated athlete — these DO include IDs. */
 export async function listOwnActivities(
   token: string,
-  perPage = 50,
+  options: { sinceMs?: number; perPage?: number } = {},
 ): Promise<OwnActivity[]> {
+  const perPage = options.perPage ?? 100;
+  const afterParam = options.sinceMs
+    ? `&after=${Math.floor(options.sinceMs / 1000)}`
+    : "";
   const raw = await stravaGet<
     Array<{
       id: number;
@@ -184,7 +188,7 @@ export async function listOwnActivities(
       start_date?: string;
       map?: { summary_polyline?: string };
     }>
-  >(token, `/athlete/activities?page=1&per_page=${perPage}`);
+  >(token, `/athlete/activities?page=1&per_page=${perPage}${afterParam}`);
   return raw.map((a) => ({
     id: a.id,
     name: a.name ?? "",
