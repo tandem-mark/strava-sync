@@ -156,9 +156,14 @@ export async function getAthleteProfile(token: string): Promise<AthleteProfile> 
 export interface OwnActivity {
   id: number;
   name: string;
+  activityType: string;
   distanceMeters: number;
   movingTimeSeconds: number;
   elapsedTimeSeconds: number;
+  elevationGainMeters: number;
+  /** Activity start time (UTC), used to enforce the posting delay. */
+  startDate: Date | null;
+  polyline: string | null;
 }
 
 /** Recent activities of the authenticated athlete — these DO include IDs. */
@@ -170,17 +175,26 @@ export async function listOwnActivities(
     Array<{
       id: number;
       name?: string;
+      type?: string;
+      sport_type?: string;
       distance?: number;
       moving_time?: number;
       elapsed_time?: number;
+      total_elevation_gain?: number;
+      start_date?: string;
+      map?: { summary_polyline?: string };
     }>
   >(token, `/athlete/activities?page=1&per_page=${perPage}`);
   return raw.map((a) => ({
     id: a.id,
     name: a.name ?? "",
+    activityType: a.sport_type ?? a.type ?? "Workout",
     distanceMeters: a.distance ?? 0,
     movingTimeSeconds: a.moving_time ?? 0,
     elapsedTimeSeconds: a.elapsed_time ?? 0,
+    elevationGainMeters: a.total_elevation_gain ?? 0,
+    startDate: a.start_date ? new Date(a.start_date) : null,
+    polyline: a.map?.summary_polyline || null,
   }));
 }
 

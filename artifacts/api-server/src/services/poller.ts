@@ -1,12 +1,16 @@
 import { createHash } from "node:crypto";
-import { eq, sql } from "drizzle-orm";
-import { db, botConfigTable, postedRunsTable } from "@workspace/db";
+import { eq, lt, sql } from "drizzle-orm";
+import {
+  db,
+  botConfigTable,
+  postedRunsTable,
+  seenActivitiesTable,
+} from "@workspace/db";
 import { logger } from "../lib/logger";
 import {
   getStravaToken,
   getClubActivities,
   listOwnActivities,
-  getActivityById,
   getAthleteProfile,
   type ClubActivity,
 } from "../lib/strava";
@@ -14,6 +18,11 @@ import { listAthletesWithTokens, toShortName } from "../lib/stravaAthletes";
 import { getSlackToken, postSlackMessage } from "../lib/slack";
 import { buildSlackMessage } from "./format";
 import { getBotConfig } from "./config";
+
+/** Wait this long before posting, so runners can rename the default title. */
+const POST_DELAY_MS = 30 * 60 * 1000;
+/** Only consider an athlete's own activities from this recent window. */
+const DIRECT_WINDOW_MS = 48 * 60 * 60 * 1000;
 
 export function activityFingerprint(a: ClubActivity): string {
   const raw = [
@@ -49,7 +58,7 @@ let firstPollAfterBoot = true;
 
 export async function postActivityIfNew(
   activity: ClubActivity,
-  source: "poll" | "webhook",
+  source: "poll" | "direct",
   options: { skipSlackPost?: boolean } = {},
 ): Promise<boolean> {
   const fingerprint = activityFingerprint(activity);
@@ -98,6 +107,16 @@ export async function postActivityIfNew(
   return true;
 }
 
+/** Has this Strava activity ID already been posted (under any title)? */
+async function alreadyPostedById(activityId: string): Promise<boolean> {
+  const rows = await db
+    .select({ id: postedRunsTable.id })
+    .from(postedRunsTable)
+    .where(eq(postedRunsTable.stravaActivityId, activityId))
+    .limit(1);
+  return rows.length > 0;
+}
+
 export async function pollClubActivities(): Promise<PollOutcome> {
   const config = await getBotConfig();
   if (!config.stravaClubId) {
@@ -115,18 +134,24 @@ export async function pollClubActivities(): Promise<PollOutcome> {
     throw new Error("Slack is not connected");
   }
 
-  const activities = await getClubActivities(stravaToken, config.stravaClubId);
+  // On the very first poll after boot with an empty table, backfill silently:
+  // record existing items without posting, so we only announce new runs.
+  const [{ count }] = (await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(postedRunsTable)) as [{ count: number }];
+  const silentBackfill = firstPollAfterBoot && count === 0;
+  firstPollAfterBoot = false;
 
-  const filtered = (
-    config.runsOnly
-      ? activities.filter((a) => a.activityType.toLowerCase().includes("run"))
-      : activities
-  ).filter((a) => !isErrantActivity(a));
+  const now = Date.now();
+  let posted = 0;
+  let checked = 0;
 
-  // The club feed omits activity IDs, but each authorized athlete's own
-  // recent activities include them. Match feed entries against them (by
-  // name + distance + times) so those runs still get a Strava link + map.
-  const enrichTokens = new Map<string, string>(); // activityId -> token to fetch details with
+  // ---------------------------------------------------------------------
+  // Phase 1 — athletes with OAuth credentials (and the server token owner):
+  // post from their OWN activity feed, which has real IDs, titles, start
+  // times and route polylines. Their club-feed entries are skipped entirely
+  // (phase 2), so a run can never arrive through both paths.
+  // ---------------------------------------------------------------------
   const tokens = new Set<string>([stravaToken]);
   try {
     for (const athlete of await listAthletesWithTokens()) {
@@ -135,79 +160,118 @@ export async function pollClubActivities(): Promise<PollOutcome> {
   } catch (err) {
     logger.warn({ err }, "Could not load authorized athletes");
   }
-  const byKey = new Map<string, { id: number; token: string }>();
+
+  const directShortNames = new Set<string>();
+  type DirectCandidate = ClubActivity & { endMs: number };
+  const directCandidates: DirectCandidate[] = [];
   for (const token of tokens) {
     try {
-      // The club feed shows athletes as "First L." — derive the same short
-      // form for this token's owner so the match key includes athlete
-      // identity and cannot cross runners with identical run stats.
       const profile = await getAthleteProfile(token);
       const shortName = toShortName(
         [profile.firstname, profile.lastname].filter(Boolean).join(" "),
       );
+      directShortNames.add(shortName);
       for (const o of await listOwnActivities(token)) {
-        byKey.set(
-          `${shortName}|${o.name}|${o.distanceMeters.toFixed(1)}|${o.movingTimeSeconds}|${o.elapsedTimeSeconds}`,
-          { id: o.id, token },
-        );
+        if (!o.startDate) continue;
+        const startMs = o.startDate.getTime();
+        if (startMs < now - DIRECT_WINDOW_MS) continue;
+        const candidate: DirectCandidate = {
+          stravaActivityId: String(o.id),
+          athleteName: shortName,
+          activityName: o.name || "Untitled activity",
+          activityType: o.activityType,
+          distanceMeters: o.distanceMeters,
+          movingTimeSeconds: o.movingTimeSeconds,
+          elapsedTimeSeconds: o.elapsedTimeSeconds,
+          elevationGainMeters: o.elevationGainMeters,
+          polyline: o.polyline,
+          endMs: startMs + o.elapsedTimeSeconds * 1000,
+        };
+        if (
+          config.runsOnly &&
+          !candidate.activityType.toLowerCase().includes("run")
+        ) {
+          continue;
+        }
+        if (isErrantActivity(candidate)) continue;
+        directCandidates.push(candidate);
       }
     } catch (err) {
-      logger.warn({ err }, "Could not list an athlete's activities for enrichment");
-    }
-  }
-  for (const a of filtered) {
-    const key = `${a.athleteName}|${a.activityName}|${a.distanceMeters.toFixed(1)}|${a.movingTimeSeconds}|${a.elapsedTimeSeconds}`;
-    const match = byKey.get(key);
-    if (match) {
-      a.stravaActivityId = String(match.id);
-      enrichTokens.set(String(match.id), match.token);
+      logger.warn({ err }, "Could not list an athlete's own activities");
     }
   }
 
-  // On the very first poll after boot with an empty table, backfill silently:
-  // record existing feed items without posting, so we only announce new runs.
-  const [{ count }] = (await db
-    .select({ count: sql<number>`count(*)::int` })
-    .from(postedRunsTable)) as [{ count: number }];
-  const silentBackfill = firstPollAfterBoot && count === 0;
-  firstPollAfterBoot = false;
-
-  let posted = 0;
-  // Post oldest-first so Slack messages appear in chronological order.
-  for (const activity of [...filtered].reverse()) {
-    // Fetch the route polyline (needed for the map image) lazily — only
-    // for activities that are actually new and have a matched ID.
-    const token = activity.stravaActivityId
-      ? enrichTokens.get(activity.stravaActivityId)
-      : undefined;
-    if (activity.stravaActivityId && token && !activity.polyline) {
-      const idForLog = activity.stravaActivityId;
-      const already = await db
-        .select({ id: postedRunsTable.id })
-        .from(postedRunsTable)
-        .where(eq(postedRunsTable.fingerprint, activityFingerprint(activity)))
-        .limit(1);
-      if (already.length === 0) {
-        try {
-          const detail = await getActivityById(token, activity.stravaActivityId);
-          activity.polyline = detail.polyline;
-        } catch (err) {
-          logger.warn({ err, activityId: idForLog }, "Polyline fetch failed");
-        }
-      }
-    }
-    const isNew = await postActivityIfNew(activity, "poll", {
+  // Oldest first so Slack messages appear in chronological order.
+  directCandidates.sort((a, b) => a.endMs - b.endMs);
+  for (const candidate of directCandidates) {
+    checked += 1;
+    // Wait 30 minutes after the run finished before posting, so the
+    // runner has a chance to replace the default Strava title.
+    if (!silentBackfill && now - candidate.endMs < POST_DELAY_MS) continue;
+    // A title edit changes the fingerprint — never re-post a run whose
+    // Strava ID we have already announced under an earlier title.
+    if (await alreadyPostedById(candidate.stravaActivityId!)) continue;
+    const { endMs: _end, ...activity } = candidate;
+    const isNew = await postActivityIfNew(activity, "direct", {
       skipSlackPost: silentBackfill,
     });
     if (isNew && !silentBackfill) posted += 1;
   }
+
+  // ---------------------------------------------------------------------
+  // Phase 2 — the club feed, for everyone WITHOUT OAuth credentials.
+  // The feed has no timestamps, so the 30-minute wait is enforced by
+  // recording when each activity was first seen.
+  // ---------------------------------------------------------------------
+  const activities = await getClubActivities(stravaToken, config.stravaClubId);
+  const filtered = (
+    config.runsOnly
+      ? activities.filter((a) => a.activityType.toLowerCase().includes("run"))
+      : activities
+  )
+    .filter((a) => !isErrantActivity(a))
+    // Runs by OAuth-authorized athletes are delivered by phase 1 only.
+    .filter((a) => !directShortNames.has(a.athleteName));
+
+  for (const activity of [...filtered].reverse()) {
+    checked += 1;
+    const fingerprint = activityFingerprint(activity);
+    if (silentBackfill) {
+      await postActivityIfNew(activity, "poll", { skipSlackPost: true });
+      continue;
+    }
+    const [seen] = await db
+      .insert(seenActivitiesTable)
+      .values({ fingerprint })
+      .onConflictDoNothing({ target: seenActivitiesTable.fingerprint })
+      .returning({ firstSeenAt: seenActivitiesTable.firstSeenAt });
+    let firstSeenAt = seen?.firstSeenAt;
+    if (!firstSeenAt) {
+      const [row] = await db
+        .select({ firstSeenAt: seenActivitiesTable.firstSeenAt })
+        .from(seenActivitiesTable)
+        .where(eq(seenActivitiesTable.fingerprint, fingerprint))
+        .limit(1);
+      firstSeenAt = row?.firstSeenAt;
+    }
+    if (!firstSeenAt || now - firstSeenAt.getTime() < POST_DELAY_MS) continue;
+    const isNew = await postActivityIfNew(activity, "poll");
+    if (isNew) posted += 1;
+  }
+
+  // Drop stale first-seen records (title edits orphan the old fingerprint).
+  await db
+    .delete(seenActivitiesTable)
+    .where(
+      lt(seenActivitiesTable.firstSeenAt, new Date(now - 7 * 24 * 60 * 60 * 1000)),
+    );
 
   await db
     .update(botConfigTable)
     .set({ lastPollAt: new Date(), lastPollError: null })
     .where(eq(botConfigTable.id, 1));
 
-  return { checked: filtered.length, posted };
+  return { checked, posted };
 }
 
 let pollTimer: NodeJS.Timeout | null = null;

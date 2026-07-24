@@ -1,7 +1,7 @@
 import app from "./app";
 import { logger } from "./lib/logger";
 import { startPoller } from "./services/poller";
-import { ensureWebhookSubscriptionSafe } from "./services/webhookSubscription";
+import { removeWebhookSubscriptionsSafe } from "./services/webhookSubscription";
 
 const rawPort = process.env["PORT"];
 
@@ -25,5 +25,5 @@ app.listen(port, (err) => {
 
   logger.info({ port }, "Server listening");
   startPoller();
-  void ensureWebhookSubscriptionSafe();
+  void removeWebhookSubscriptionsSafe();
 });
