@@ -152,6 +152,62 @@ export async function getAthleteShortName(
   return toShortName(row.name);
 }
 
+/**
+ * Canonical comparison key for athlete names. Club-feed names can differ
+ * from OAuth profile names in casing, punctuation, and special glyphs
+ * (e.g. "Mark Mulder Ⓥ." vs "Mark Mulder V"), so comparison must be
+ * aggressive: NFKC-normalize (Ⓥ -> V), lowercase, strip periods and
+ * apostrophes, collapse whitespace.
+ */
+export function athleteNameKey(name: string): string {
+  return name
+    .normalize("NFKC")
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "") // strip accents: Fabián -> Fabian
+    .toLowerCase()
+    .replace(/[.\u2019'’]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * All plausible club-feed short forms of a full name. Strava's club feed
+ * displays "Firstname X." where X is the initial of the SECOND word of a
+ * multi-word last name ("Mark Mulder Ⓥ" -> "Mark M.", "Fabián Gandarilla
+ * López" -> "Fabián G."), but the exact split between first and last name
+ * is unknown to us — so every "prefix + next-word initial" combination is
+ * generated, plus the full name itself.
+ */
+export function athleteNameKeyVariants(fullName: string): string[] {
+  const keys = new Set<string>([athleteNameKey(fullName)]);
+  const parts = fullName.trim().split(/\s+/).filter(Boolean);
+  for (let i = 1; i < parts.length; i++) {
+    const prefix = parts.slice(0, i).join(" ");
+    keys.add(athleteNameKey(`${prefix} ${parts[i]![0]}.`));
+    keys.add(athleteNameKey(prefix));
+  }
+  return [...keys];
+}
+
+/**
+ * Name keys for EVERY athlete in strava_athletes — regardless of whether
+ * their token currently works. Any club-feed activity whose athlete name
+ * matches one of these keys must never be posted from the club feed:
+ * authorized athletes are served exclusively by the direct-feed path.
+ * Includes both the full-name key and the short-form ("First L.") key,
+ * since the club feed uses the short form.
+ */
+export async function listAuthorizedAthleteNameKeys(): Promise<Set<string>> {
+  const rows = await db
+    .select({ name: stravaAthletesTable.name })
+    .from(stravaAthletesTable);
+  const keys = new Set<string>();
+  for (const row of rows) {
+    for (const key of athleteNameKeyVariants(row.name)) keys.add(key);
+  }
+  return keys;
+}
+
 /** "Mark Mulder" -> "Mark M." (club-feed display format). */
 export function toShortName(fullName: string): string {
   const parts = fullName.trim().split(/\s+/);

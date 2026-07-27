@@ -14,7 +14,13 @@ import {
   getAthleteProfile,
   type ClubActivity,
 } from "../lib/strava";
-import { listAthletesWithTokens, toShortName } from "../lib/stravaAthletes";
+import {
+  listAthletesWithTokens,
+  listAuthorizedAthleteNameKeys,
+  athleteNameKey,
+  athleteNameKeyVariants,
+  toShortName,
+} from "../lib/stravaAthletes";
 import { getSlackToken, postSlackMessage } from "../lib/slack";
 import { buildSlackMessage } from "./format";
 import { getBotConfig } from "./config";
@@ -154,7 +160,6 @@ export async function pollClubActivities(
     .select({ count: sql<number>`count(*)::int` })
     .from(postedRunsTable)) as [{ count: number }];
   const silentBackfill = !options.manual && firstPollAfterBoot && count === 0;
-  firstPollAfterBoot = false;
 
   const now = Date.now();
   let posted = 0;
@@ -166,6 +171,21 @@ export async function pollClubActivities(
   // times and route polylines. Their club-feed entries are skipped entirely
   // (phase 2), so a run can never arrive through both paths.
   // ---------------------------------------------------------------------
+  // Names of everyone whose runs must NEVER come from the club feed.
+  // Built from the strava_athletes table directly (not from live API
+  // calls), so a broken token or failed profile fetch can't reopen the
+  // club-feed path for an authorized athlete. If this list cannot be
+  // built completely, the club feed is skipped for the whole poll.
+  let excludedNameKeys: Set<string>;
+  let exclusionComplete = true;
+  try {
+    excludedNameKeys = await listAuthorizedAthleteNameKeys();
+  } catch (err) {
+    logger.warn({ err }, "Could not load authorized athlete names");
+    excludedNameKeys = new Set();
+    exclusionComplete = false;
+  }
+
   const tokens = new Set<string>([stravaToken]);
   try {
     for (const athlete of await listAthletesWithTokens()) {
@@ -179,12 +199,30 @@ export async function pollClubActivities(
   type DirectCandidate = ClubActivity & { endMs: number };
   const directCandidates: DirectCandidate[] = [];
   for (const token of tokens) {
+    // Profile fetch failure and activity-list failure must be handled
+    // separately: only a failed profile fetch for the SERVER token leaves
+    // the exclusion list incomplete (its owner isn't in strava_athletes).
+    // A missing activity:read scope fails only the activity listing.
+    let shortName: string;
     try {
       const profile = await getAthleteProfile(token);
-      const shortName = toShortName(
+      shortName = toShortName(
         [profile.firstname, profile.lastname].filter(Boolean).join(" "),
       );
       directShortNames.add(shortName);
+      const fullName = [profile.firstname, profile.lastname]
+        .filter(Boolean)
+        .join(" ");
+      for (const key of athleteNameKeyVariants(fullName)) {
+        excludedNameKeys.add(key);
+      }
+      excludedNameKeys.add(athleteNameKey(shortName));
+    } catch (err) {
+      logger.warn({ err }, "Could not fetch an athlete's profile");
+      if (token === stravaToken) exclusionComplete = false;
+      continue;
+    }
+    try {
       for (const o of await listOwnActivities(token, {
         sinceMs: now - directWindowMs,
       })) {
@@ -251,6 +289,21 @@ export async function pollClubActivities(
   // The feed has no timestamps, so the 30-minute wait is enforced by
   // recording when each activity was first seen.
   // ---------------------------------------------------------------------
+  if (!exclusionComplete) {
+    // Never risk a duplicate: if we don't know the full set of authorized
+    // athlete names, don't post anything from the club feed this round.
+    logger.warn(
+      "Skipping club feed this poll: authorized-athlete exclusion list is incomplete",
+    );
+    await db
+      .update(botConfigTable)
+      .set({ lastPollAt: new Date(), lastPollError: null })
+      .where(eq(botConfigTable.id, 1));
+    // Keep firstPollAfterBoot true so a cold-start silent backfill can
+    // still cover the club feed on the next successful poll.
+    return { checked, posted };
+  }
+  firstPollAfterBoot = false;
   const activities = await getClubActivities(stravaToken, config.stravaClubId);
   const filtered = (
     config.runsOnly
@@ -258,8 +311,10 @@ export async function pollClubActivities(
       : activities
   )
     .filter((a) => !isErrantActivity(a))
-    // Runs by OAuth-authorized athletes are delivered by phase 1 only.
-    .filter((a) => !directShortNames.has(a.athleteName));
+    // Runs by anyone in strava_athletes (or any live-token owner) are
+    // delivered by phase 1 only — never from the club feed. Compared by
+    // normalized name key, since the feed has no athlete IDs.
+    .filter((a) => !excludedNameKeys.has(athleteNameKey(a.athleteName)));
 
   for (const activity of [...filtered].reverse()) {
     checked += 1;
