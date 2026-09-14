@@ -8,4 +8,7 @@ description: Timezone interpretation and duplicate-avoidance tradeoff for weekly
   **How to apply:** Preserve this boundary in future scheduling changes unless the user requests fixed UTC+1 or calendar-week totals.
 - Favor avoiding duplicate Slack recaps over automatic retries after uncertain delivery.
   **Why:** A timeout may occur after Slack accepted a message; retrying can duplicate it.
-  **How to apply:** An ambiguous or interrupted send requires investigation, not automatic claim deletion. Always-on hosting is necessary for punctual in-process scheduling; restart catch-up is recovery, not a timing guarantee.
+  **How to apply:** An ambiguous or interrupted send requires investigation, not automatic claim deletion. Restart catch-up is recovery, not a timing guarantee.
+- Keep the existing Autoscale hosting; occasional scheduling delays are acceptable.
+  **Why:** The user explicitly rejected an additional $10/month for marginal timing reliability, given satisfactory observed run delivery.
+  **How to apply:** Do not recommend Reserved VM solely to guarantee Monday delivery. Retain catch-up behavior and revisit hosting only if actual delays become unacceptable to the user.
