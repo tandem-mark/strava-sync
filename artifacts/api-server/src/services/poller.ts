@@ -1,26 +1,21 @@
 import { createHash } from "node:crypto";
-import { eq, lt, sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import {
   db,
   botConfigTable,
   postedRunsTable,
-  seenActivitiesTable,
 } from "@workspace/db";
 import { logger } from "../lib/logger";
 import {
   getStravaToken,
-  getClubActivities,
   listOwnActivities,
   getAthleteProfile,
+  isActivityReadPermissionError,
+  NO_INDIVIDUAL_AUTHORIZATION_ERROR,
+  requireAvailableStravaTokens,
   type ClubActivity,
 } from "../lib/strava";
-import {
-  listAthletesWithTokens,
-  listAuthorizedAthleteNameKeys,
-  athleteNameKey,
-  athleteNameKeyVariants,
-  toShortName,
-} from "../lib/stravaAthletes";
+import { listAthletesWithTokens, toShortName } from "../lib/stravaAthletes";
 import { getSlackToken, postSlackMessage } from "../lib/slack";
 import { buildSlackMessage } from "./format";
 import { getBotConfig } from "./config";
@@ -29,6 +24,30 @@ import { getBotConfig } from "./config";
 const POST_DELAY_MS = 30 * 60 * 1000;
 /** Only consider an athlete's own activities from this recent window. */
 const DIRECT_WINDOW_MS = 48 * 60 * 60 * 1000;
+const ACTIVITY_READ_PERMISSION_ERROR =
+  "Strava activity:read permission is missing for one or more authorized athletes. Ask them to re-authorize through the Strava authorization link.";
+const DIRECT_AUTHORIZATION_ERROR =
+  "Could not read one or more individually authorized Strava accounts. Ask affected athletes to re-authorize with activity:read access.";
+
+export type ActivityReadPermissionStatus = "granted" | "missing" | "unknown";
+
+export interface ActivityReadStatus {
+  permission: ActivityReadPermissionStatus;
+  error: string | null;
+}
+
+let activityReadStatus: ActivityReadStatus = {
+  permission: "unknown",
+  error: null,
+};
+
+export function getActivityReadStatus(): ActivityReadStatus {
+  return { ...activityReadStatus };
+}
+
+function setActivityReadStatus(status: ActivityReadStatus): void {
+  activityReadStatus = { ...status };
+}
 
 export function activityFingerprint(a: ClubActivity): string {
   const raw = [
@@ -137,18 +156,15 @@ export interface PollOptions {
 export async function pollClubActivities(
   options: PollOptions = {},
 ): Promise<PollOutcome> {
+  // Reset this at the beginning of every poll. A failed connection or a
+  // token without a usable activity feed must not leave stale status behind.
+  setActivityReadStatus({ permission: "unknown", error: null });
   const directWindowMs = options.lookbackMs ?? DIRECT_WINDOW_MS;
   const config = await getBotConfig();
-  if (!config.stravaClubId) {
-    throw new Error("No Strava club configured");
-  }
   if (!config.slackChannelId) {
     throw new Error("No Slack channel configured");
   }
   const stravaToken = await getStravaToken();
-  if (!stravaToken) {
-    throw new Error("Strava is not connected");
-  }
   const slackToken = await getSlackToken();
   if (!slackToken) {
     throw new Error("Slack is not connected");
@@ -166,60 +182,50 @@ export async function pollClubActivities(
   let checked = 0;
 
   // ---------------------------------------------------------------------
-  // Phase 1 — athletes with OAuth credentials (and the server token owner):
-  // post from their OWN activity feed, which has real IDs, titles, start
-  // times and route polylines. Their club-feed entries are skipped entirely
-  // (phase 2), so a run can never arrive through both paths.
+  // Poll only athletes who have individually authorized the app (and the
+  // server token owner). Their OWN activity feeds have real IDs, titles,
+  // start times and route polylines. The retired club activity feed is not
+  // queried, so a run can never arrive through both paths.
   // ---------------------------------------------------------------------
-  // Names of everyone whose runs must NEVER come from the club feed.
-  // Built from the strava_athletes table directly (not from live API
-  // calls), so a broken token or failed profile fetch can't reopen the
-  // club-feed path for an authorized athlete. If this list cannot be
-  // built completely, the club feed is skipped for the whole poll.
-  let excludedNameKeys: Set<string>;
-  let exclusionComplete = true;
+  let directPollComplete = true;
+  let activityReadFailure: string | null = null;
+  let athleteTokens: string[] = [];
   try {
-    excludedNameKeys = await listAuthorizedAthleteNameKeys();
-  } catch (err) {
-    logger.warn({ err }, "Could not load authorized athlete names");
-    excludedNameKeys = new Set();
-    exclusionComplete = false;
-  }
-
-  const tokens = new Set<string>([stravaToken]);
-  try {
-    for (const athlete of await listAthletesWithTokens()) {
-      tokens.add(athlete.token);
-    }
+    athleteTokens = (await listAthletesWithTokens()).map(
+      (athlete) => athlete.token,
+    );
   } catch (err) {
     logger.warn({ err }, "Could not load authorized athletes");
+    directPollComplete = false;
+    activityReadFailure = DIRECT_AUTHORIZATION_ERROR;
+  }
+  let tokens: Set<string>;
+  try {
+    tokens = requireAvailableStravaTokens(stravaToken, athleteTokens);
+  } catch (err) {
+    setActivityReadStatus({
+      permission: "unknown",
+      error: NO_INDIVIDUAL_AUTHORIZATION_ERROR,
+    });
+    throw err;
   }
 
-  const directShortNames = new Set<string>();
   type DirectCandidate = ClubActivity & { endMs: number };
   const directCandidates: DirectCandidate[] = [];
+  let missingActivityReadPermission = false;
   for (const token of tokens) {
-    // Profile fetch failure and activity-list failure must be handled
-    // separately: only a failed profile fetch for the SERVER token leaves
-    // the exclusion list incomplete (its owner isn't in strava_athletes).
-    // A missing activity:read scope fails only the activity listing.
     let shortName: string;
     try {
       const profile = await getAthleteProfile(token);
       shortName = toShortName(
         [profile.firstname, profile.lastname].filter(Boolean).join(" "),
       );
-      directShortNames.add(shortName);
-      const fullName = [profile.firstname, profile.lastname]
-        .filter(Boolean)
-        .join(" ");
-      for (const key of athleteNameKeyVariants(fullName)) {
-        excludedNameKeys.add(key);
-      }
-      excludedNameKeys.add(athleteNameKey(shortName));
     } catch (err) {
       logger.warn({ err }, "Could not fetch an athlete's profile");
-      if (token === stravaToken) exclusionComplete = false;
+      directPollComplete = false;
+      if (!activityReadFailure) {
+        activityReadFailure = DIRECT_AUTHORIZATION_ERROR;
+      }
       continue;
     }
     try {
@@ -252,9 +258,18 @@ export async function pollClubActivities(
         directCandidates.push(candidate);
       }
     } catch (err) {
+      directPollComplete = false;
+      if (isActivityReadPermissionError(err)) {
+        missingActivityReadPermission = true;
+      } else if (!activityReadFailure) {
+        activityReadFailure =
+          "Could not read one or more authorized Strava activity feeds.";
+      }
       logger.warn(
         { err },
-        "Could not list an athlete's own activities (token may lack the activity:read scope — ask the athlete to re-authorize)",
+        isActivityReadPermissionError(err)
+          ? "An athlete's Strava token is missing the activity:read permission; ask the athlete to re-authorize"
+          : "Could not list an athlete's own activities",
       );
     }
   }
@@ -284,81 +299,26 @@ export async function pollClubActivities(
     }
   }
 
-  // ---------------------------------------------------------------------
-  // Phase 2 — the club feed, for everyone WITHOUT OAuth credentials.
-  // The feed has no timestamps, so the 30-minute wait is enforced by
-  // recording when each activity was first seen.
-  // ---------------------------------------------------------------------
-  if (!exclusionComplete) {
-    // Never risk a duplicate: if we don't know the full set of authorized
-    // athlete names, don't post anything from the club feed this round.
-    logger.warn(
-      "Skipping club feed this poll: authorized-athlete exclusion list is incomplete",
-    );
-    await db
-      .update(botConfigTable)
-      .set({ lastPollAt: new Date(), lastPollError: null })
-      .where(eq(botConfigTable.id, 1));
-    // Keep firstPollAfterBoot true so a cold-start silent backfill can
-    // still cover the club feed on the next successful poll.
-    return { checked, posted };
-  }
-  firstPollAfterBoot = false;
-  const activities = await getClubActivities(stravaToken, config.stravaClubId);
-  const filtered = (
-    config.runsOnly
-      ? activities.filter((a) => a.activityType.toLowerCase().includes("run"))
-      : activities
-  )
-    .filter((a) => !isErrantActivity(a))
-    // Runs by anyone in strava_athletes (or any live-token owner) are
-    // delivered by phase 1 only — never from the club feed. Compared by
-    // normalized name key, since the feed has no athlete IDs.
-    .filter((a) => !excludedNameKeys.has(athleteNameKey(a.athleteName)));
+  const permissionError = missingActivityReadPermission
+    ? ACTIVITY_READ_PERMISSION_ERROR
+    : activityReadFailure;
+  setActivityReadStatus({
+    permission: missingActivityReadPermission
+      ? "missing"
+      : activityReadFailure || !directPollComplete
+        ? "unknown"
+        : "granted",
+    error: permissionError,
+  });
 
-  for (const activity of [...filtered].reverse()) {
-    checked += 1;
-    const fingerprint = activityFingerprint(activity);
-    if (silentBackfill) {
-      await postActivityIfNew(activity, "poll", { skipSlackPost: true });
-      continue;
-    }
-    const [seen] = await db
-      .insert(seenActivitiesTable)
-      .values({ fingerprint })
-      .onConflictDoNothing({ target: seenActivitiesTable.fingerprint })
-      .returning({ firstSeenAt: seenActivitiesTable.firstSeenAt });
-    let firstSeenAt = seen?.firstSeenAt;
-    if (!firstSeenAt) {
-      const [row] = await db
-        .select({ firstSeenAt: seenActivitiesTable.firstSeenAt })
-        .from(seenActivitiesTable)
-        .where(eq(seenActivitiesTable.fingerprint, fingerprint))
-        .limit(1);
-      firstSeenAt = row?.firstSeenAt;
-    }
-    if (!firstSeenAt || now - firstSeenAt.getTime() < POST_DELAY_MS) continue;
-    try {
-      const isNew = await postActivityIfNew(activity, "poll");
-      if (isNew) posted += 1;
-    } catch (err) {
-      logger.warn(
-        { err, athleteName: activity.athleteName },
-        "Failed to post a club-feed run; continuing with the rest",
-      );
-    }
-  }
-
-  // Drop stale first-seen records (title edits orphan the old fingerprint).
-  await db
-    .delete(seenActivitiesTable)
-    .where(
-      lt(seenActivitiesTable.firstSeenAt, new Date(now - 7 * 24 * 60 * 60 * 1000)),
-    );
+  // Do not mark a failed first poll as complete. This keeps the existing
+  // silent-backfill behavior: once access is restored, old activities are
+  // recorded as history instead of being announced all at once.
+  if (directPollComplete) firstPollAfterBoot = false;
 
   await db
     .update(botConfigTable)
-    .set({ lastPollAt: new Date(), lastPollError: null })
+    .set({ lastPollAt: new Date(now), lastPollError: permissionError })
     .where(eq(botConfigTable.id, 1));
 
   return { checked, posted };
@@ -369,11 +329,7 @@ let pollTimer: NodeJS.Timeout | null = null;
 async function pollTick(): Promise<void> {
   try {
     const config = await getBotConfig();
-    if (
-      !config.pollingEnabled ||
-      !config.stravaClubId ||
-      !config.slackChannelId
-    ) {
+    if (!config.pollingEnabled || !config.slackChannelId) {
       return;
     }
     const result = await pollClubActivities();

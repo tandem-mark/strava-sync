@@ -56,7 +56,7 @@ export function buildSlackMessage(activity: ClubActivity): {
   const text = `${activity.athleteName} just logged a ${activity.activityType.toLowerCase()}: ${activity.activityName} — ${statParts.join(" | ")}`;
 
   // Link + map thumbnail are only possible when we know the activity ID
-  // (webhook path); the club feed does not expose activity IDs.
+  // Direct athlete polling includes the activity ID used in the Strava link.
   const activityUrl = activity.stravaActivityId
     ? `https://www.strava.com/activities/${activity.stravaActivityId}`
     : null;

@@ -10,19 +10,21 @@ import { Link } from "wouter";
 export default function DashboardPage() {
   const { data: status, isLoading } = useGetStatus({
     query: {
-      queryKey: getGetStatusQueryKey()
+      queryKey: getGetStatusQueryKey(),
+      refetchInterval: 15000,
+      refetchOnWindowFocus: true,
     }
   });
 
-  const needsConnection = status && (!status.stravaConnected || !status.slackConnected);
-  const needsConfig = status && status.stravaConnected && status.slackConnected && !status.configured;
+  const needsConnection = status && !status.slackConnected;
+  const needsConfig = status && status.slackConnected && !status.configured;
 
   return (
     <Layout>
       <div className="space-y-8">
         <div>
           <h1 className="text-3xl font-bold tracking-tight">Dashboard</h1>
-          <p className="text-muted-foreground mt-1">Monitor club runs and syncing status.</p>
+          <p className="text-muted-foreground mt-1">Monitor individually authorized runs and syncing status.</p>
         </div>
 
         {needsConnection && (
@@ -33,22 +35,11 @@ export default function DashboardPage() {
                 <CardTitle className="text-amber-800 dark:text-amber-400">Connection Required</CardTitle>
               </div>
               <CardDescription className="text-amber-700/80 dark:text-amber-400/80">
-                To start syncing runs, you must authorize this application in the Replit Integrations panel.
+                Connect Slack in the Replit Integrations panel to choose a posting destination. Individual runners authorize Strava with activity access using the share link in Configuration.
               </CardDescription>
             </CardHeader>
             <CardContent>
               <div className="flex flex-col space-y-2">
-                <div className="flex items-center justify-between p-3 bg-background/50 rounded-md border border-amber-500/20">
-                  <div className="flex items-center space-x-3">
-                    <div className={`w-2 h-2 rounded-full ${status.stravaConnected ? 'bg-emerald-500' : 'bg-amber-500'}`} />
-                    <span className="font-medium">Strava API</span>
-                  </div>
-                  {status.stravaConnected ? (
-                    <span className="text-xs text-emerald-600 dark:text-emerald-400 font-medium">Connected</span>
-                  ) : (
-                    <span className="text-xs text-amber-600 dark:text-amber-400 font-medium">Waiting for Auth</span>
-                  )}
-                </div>
                 <div className="flex items-center justify-between p-3 bg-background/50 rounded-md border border-amber-500/20">
                   <div className="flex items-center space-x-3">
                     <div className={`w-2 h-2 rounded-full ${status.slackConnected ? 'bg-emerald-500' : 'bg-amber-500'}`} />
@@ -62,7 +53,7 @@ export default function DashboardPage() {
                 </div>
               </div>
               <p className="text-sm mt-4 text-amber-800/80 dark:text-amber-400/80">
-                Open the Replit Integrations tool (usually in the side panel or command palette), search for Strava and Slack, and complete the connection flow. This page will automatically update once connected.
+                Open the Replit Integrations tool (usually in the side panel or command palette), search for Slack, and complete the connection flow. This page will automatically update once connected.
               </p>
             </CardContent>
           </Card>
@@ -76,7 +67,7 @@ export default function DashboardPage() {
                 <CardTitle className="text-primary">Ready to Configure</CardTitle>
               </div>
               <CardDescription>
-                Strava and Slack are connected. Choose which club to monitor and where to post the runs.
+                Slack is connected. Choose where to post runs and share the authorization link with each runner.
               </CardDescription>
             </CardHeader>
             <CardContent>

@@ -85,7 +85,7 @@ paths:
     post:
       operationId: pollNow
       tags: [status]
-      summary: Trigger an immediate poll of the Strava club feed
+      summary: Trigger an immediate poll of individually authorized athlete feeds
       requestBody:
         required: false
         content:
@@ -248,6 +248,14 @@ components:
           type: boolean
         configured:
           type: boolean
+          description: Whether a Slack destination is configured. The retired Strava club selection is retained for compatibility only.
+        activityReadPermission:
+          type: string
+          enum: [granted, missing, unknown]
+          description: Whether the latest direct athlete poll had activity:read access.
+        activityReadError:
+          type: ["string", "null"]
+          description: Actionable details when an authorized athlete is missing activity:read permission.
         lastPollAt:
           type: ["string", "null"]
         lastPollError:
@@ -260,6 +268,8 @@ components:
         - stravaConnected
         - slackConnected
         - configured
+        - activityReadPermission
+        - activityReadError
         - lastPollAt
         - lastPollError
         - lastPostAt
@@ -305,7 +315,7 @@ components:
         startDate:
           type: string
           nullable: true
-          description: When the activity actually started (null for club-feed runs, which have no timestamps).
+          description: When the activity actually started, when supplied by Strava. Legacy records may have no timestamp.
         postedAt:
           type: string
       required:

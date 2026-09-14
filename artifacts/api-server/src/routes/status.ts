@@ -3,27 +3,38 @@ import { sql } from "drizzle-orm";
 import { db, postedRunsTable } from "@workspace/db";
 import { getBotConfig } from "../services/config";
 import { getStravaToken } from "../lib/strava";
+import { hasStoredAthleteAuthorization } from "../lib/stravaAthletes";
 import { getSlackToken } from "../lib/slack";
-import { pollClubActivities } from "../services/poller";
+import {
+  getActivityReadStatus,
+  pollClubActivities,
+} from "../services/poller";
 
 const router: IRouter = Router();
 
 router.get("/status", async (_req, res) => {
-  const [config, stravaToken, slackToken, stats] = await Promise.all([
-    getBotConfig(),
-    getStravaToken(),
-    getSlackToken(),
-    db
-      .select({
-        total: sql<number>`count(*)::int`,
-        lastPostAt: sql<string | null>`max(${postedRunsTable.postedAt})`,
-      })
-      .from(postedRunsTable),
-  ]);
+  const activityReadStatus = getActivityReadStatus();
+  const [config, stravaToken, storedAthleteAuthorization, slackToken, stats] =
+    await Promise.all([
+      getBotConfig(),
+      getStravaToken(),
+      hasStoredAthleteAuthorization(),
+      getSlackToken(),
+      db
+        .select({
+          total: sql<number>`count(*)::int`,
+          lastPostAt: sql<string | null>`max(${postedRunsTable.postedAt})`,
+        })
+        .from(postedRunsTable),
+    ]);
   res.json({
-    stravaConnected: !!stravaToken,
+    stravaConnected: !!stravaToken || storedAthleteAuthorization,
     slackConnected: !!slackToken,
-    configured: !!(config.stravaClubId && config.slackChannelId),
+    // Club selection is retained in configuration for history and backwards
+    // compatibility, but direct polling only needs a Slack destination.
+    configured: !!config.slackChannelId,
+    activityReadPermission: activityReadStatus.permission,
+    activityReadError: activityReadStatus.error,
     lastPollAt: config.lastPollAt ? config.lastPollAt.toISOString() : null,
     lastPollError: config.lastPollError,
     lastPostAt: stats[0]?.lastPostAt

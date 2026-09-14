@@ -373,7 +373,7 @@ export const getPollNowUrl = () => {
 }
 
 /**
- * @summary Trigger an immediate poll of the Strava club feed
+ * @summary Trigger an immediate poll of individually authorized athlete feeds
  */
 export const pollNow = async (pollRequest?: PollRequest, options?: RequestInit): Promise<PollResult> => {
 
@@ -422,7 +422,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type PollNowMutationError = ErrorType<ErrorMessage>
 
     /**
- * @summary Trigger an immediate poll of the Strava club feed
+ * @summary Trigger an immediate poll of individually authorized athlete feeds
  */
 export const usePollNow = <TError = ErrorType<ErrorMessage>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof pollNow>>, TError,{data?: BodyType<PollRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}

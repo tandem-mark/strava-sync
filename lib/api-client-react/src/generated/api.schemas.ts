@@ -45,10 +45,30 @@ export interface BotConfigInput {
   pollIntervalMinutes?: number;
 }
 
+/**
+ * Whether the latest direct athlete poll had activity:read access.
+ */
+export type BotStatusActivityReadPermission = typeof BotStatusActivityReadPermission[keyof typeof BotStatusActivityReadPermission];
+
+
+export const BotStatusActivityReadPermission = {
+  granted: 'granted',
+  missing: 'missing',
+  unknown: 'unknown',
+} as const;
+
 export interface BotStatus {
   stravaConnected: boolean;
   slackConnected: boolean;
+  /** Whether a Slack destination is configured. The retired Strava club selection is retained for compatibility only. */
   configured: boolean;
+  /** Whether the latest direct athlete poll had activity:read access. */
+  activityReadPermission: BotStatusActivityReadPermission;
+  /**
+     * Actionable details when an authorized athlete is missing activity:read permission.
+     * @nullable
+     */
+  activityReadError: string | null;
   /** @nullable */
   lastPollAt: string | null;
   /** @nullable */
@@ -86,7 +106,7 @@ export interface PostedRun {
   elapsedTimeSeconds: number;
   elevationGainMeters: number;
   source: PostedRunSource;
-  /** When the activity actually started (null for club-feed runs, which have no timestamps). */
+  /** When the activity actually started, when supplied by Strava. Legacy records may have no timestamp. */
   startDate?: string | null;
   postedAt: string;
 }

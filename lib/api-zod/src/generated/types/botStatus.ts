@@ -5,11 +5,20 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
+import type { BotStatusActivityReadPermission } from './botStatusActivityReadPermission';
 
 export interface BotStatus {
   stravaConnected: boolean;
   slackConnected: boolean;
+  /** Whether a Slack destination is configured. The retired Strava club selection is retained for compatibility only. */
   configured: boolean;
+  /** Whether the latest direct athlete poll had activity:read access. */
+  activityReadPermission: BotStatusActivityReadPermission;
+  /**
+     * Actionable details when an authorized athlete is missing activity:read permission.
+     * @nullable
+     */
+  activityReadError: string | null;
   /** @nullable */
   lastPollAt: string | null;
   /** @nullable */

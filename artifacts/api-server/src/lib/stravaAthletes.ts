@@ -237,6 +237,15 @@ export interface AthleteWithToken {
   token: string;
 }
 
+/** Whether at least one athlete authorization is stored locally. */
+export async function hasStoredAthleteAuthorization(): Promise<boolean> {
+  const rows = await db
+    .select({ athleteId: stravaAthletesTable.athleteId })
+    .from(stravaAthletesTable)
+    .limit(1);
+  return rows.length > 0;
+}
+
 /** All authorized athletes with a currently valid token. */
 export async function listAthletesWithTokens(): Promise<AthleteWithToken[]> {
   const rows = await db.select().from(stravaAthletesTable);

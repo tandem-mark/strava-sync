@@ -85,7 +85,7 @@ router.get("/strava/callback", async (req, res) => {
     res.send(
       resultPage(
         "You're connected! 🎉",
-        `Thanks, <strong class="accent">${escapeHtml(athlete.name)}</strong>. Your future club runs will now include a Strava link and route map in Slack. You can close this tab.`,
+        `Thanks, <strong class="accent">${escapeHtml(athlete.name)}</strong>. Your Strava account is connected. With activity access granted, your future runs can be synced to Slack with a Strava link and route map. Runs are held for 30 minutes after finishing so you can edit their titles. You can close this tab.`,
       ),
     );
   } catch (err) {

@@ -9,6 +9,7 @@
 export * from './botConfig';
 export * from './botConfigInput';
 export * from './botStatus';
+export * from './botStatusActivityReadPermission';
 export * from './errorMessage';
 export * from './healthStatus';
 export * from './listPostsParams';

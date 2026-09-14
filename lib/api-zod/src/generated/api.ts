@@ -66,7 +66,9 @@ export const UpdateConfigResponse = zod.object({
 export const GetStatusResponse = zod.object({
   "stravaConnected": zod.boolean(),
   "slackConnected": zod.boolean(),
-  "configured": zod.boolean(),
+  "configured": zod.boolean().describe('Whether a Slack destination is configured. The retired Strava club selection is retained for compatibility only.'),
+  "activityReadPermission": zod.enum(['granted', 'missing', 'unknown']).describe('Whether the latest direct athlete poll had activity:read access.'),
+  "activityReadError": zod.string().nullable().describe('Actionable details when an authorized athlete is missing activity:read permission.'),
   "lastPollAt": zod.string().nullable(),
   "lastPollError": zod.string().nullable(),
   "lastPostAt": zod.string().nullable(),
@@ -75,7 +77,7 @@ export const GetStatusResponse = zod.object({
 
 
 /**
- * @summary Trigger an immediate poll of the Strava club feed
+ * @summary Trigger an immediate poll of individually authorized athlete feeds
  */
 export const PollNowBody = zod.object({
   "lookbackDays": zod.number().optional().describe('How many days back to sync authorized athletes\' activities (1-30). Defaults to 2 days.')
@@ -108,7 +110,7 @@ export const ListPostsResponseItem = zod.object({
   "elapsedTimeSeconds": zod.number(),
   "elevationGainMeters": zod.number(),
   "source": zod.enum(['poll', 'direct']),
-  "startDate": zod.string().nullish().describe('When the activity actually started (null for club-feed runs, which have no timestamps).'),
+  "startDate": zod.string().nullish().describe('When the activity actually started, when supplied by Strava. Legacy records may have no timestamp.'),
   "postedAt": zod.string()
 })
 export const ListPostsResponse = zod.array(ListPostsResponseItem)

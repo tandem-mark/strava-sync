@@ -1,1 +1,1 @@
-- [Strava→Slack bot constraints](strava-slack-bot.md) — club feed has no activity IDs (fingerprint dedup), webhooks per-athlete only, Strava auth via user secrets, Slack public channels only.
+- [Strava→Slack bot constraints](strava-slack-bot.md) — club feeds retired September 2026; individual athlete authorization required, intentional posting delay, Slack API constraints.

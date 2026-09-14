@@ -1,9 +1,8 @@
 import { useGetStatus, useGetPostsSummary, usePollNow, getGetStatusQueryKey, getGetPostsSummaryQueryKey, getListPostsQueryKey } from "@workspace/api-client-react";
-import { formatDistance, formatDuration } from "@/lib/format";
+import { formatDistance } from "@/lib/format";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Activity, RefreshCw, AlertTriangle, CheckCircle2 } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
@@ -54,36 +53,55 @@ export function StatusPanel() {
 
   if (!status) return null;
 
-  const isFullyConnected = status.stravaConnected && status.slackConnected && status.configured;
+  const isConfigured = status.stravaConnected && status.slackConnected && status.configured;
+  const activityAccessMissing = status.activityReadPermission === "missing";
+  // Ignore only the obsolete club-feed error; keep other persisted failures
+  // visible across restarts, including Slack and authorization failures.
+  const retiredFeedError = !!status.lastPollError &&
+    /club/i.test(status.lastPollError) && /404|not found/i.test(status.lastPollError);
+  const lastError = status.activityReadError ||
+    (retiredFeedError ? null : status.lastPollError);
+  const needsActivityAccess = activityAccessMissing || !!lastError;
+  const isActive = isConfigured && !needsActivityAccess;
 
   return (
     <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
       <Card>
         <CardHeader className="flex flex-row items-center justify-between pb-2 space-y-0">
           <CardTitle className="text-sm font-medium text-muted-foreground">System Status</CardTitle>
-          {isFullyConnected ? (
+          {isActive ? (
             <CheckCircle2 className="h-4 w-4 text-emerald-500" />
           ) : (
             <AlertTriangle className="h-4 w-4 text-amber-500" />
           )}
         </CardHeader>
         <CardContent>
-          <div className="text-2xl font-bold tracking-tight">
-            {isFullyConnected ? "Active" : "Action Needed"}
+          <div className="text-2xl font-bold tracking-tight" data-testid="status-system">
+            {isActive ? "Active" : "Action Needed"}
           </div>
           <p className="text-xs text-muted-foreground mt-1">
-            {!status.stravaConnected && "Missing Strava auth. "}
+            {!status.stravaConnected && "Individual Strava authorization required. "}
             {!status.slackConnected && "Missing Slack auth. "}
+            {activityAccessMissing && "Missing Strava activity access for one or more authorized runners. "}
+            {!activityAccessMissing && status.activityReadError && "Could not verify runner activity access. "}
             {(status.stravaConnected && status.slackConnected && !status.configured) && "Configuration required."}
-            {isFullyConnected && (
+            {isConfigured && !needsActivityAccess && (
               status.lastPollAt 
                 ? `Last checked ${formatDistanceToNow(new Date(status.lastPollAt), { addSuffix: true })}`
                 : "Awaiting first poll..."
             )}
           </p>
-          {status.lastPollError && (
-            <div className="mt-2 text-xs text-destructive bg-destructive/10 p-2 rounded-md border border-destructive/20 line-clamp-2">
-              {status.lastPollError}
+          {lastError && (
+            <div
+              className="mt-2 text-xs text-destructive bg-destructive/10 p-2 rounded-md border border-destructive/20"
+              data-testid="status-activity-access-error"
+            >
+              {lastError}
+              {activityAccessMissing && (
+                <span className="block mt-1 text-destructive/80">
+                  Ask the affected runner to re-authorize with Strava activity access.
+                </span>
+              )}
             </div>
           )}
         </CardContent>
@@ -123,7 +141,7 @@ export function StatusPanel() {
             <Button 
               className="w-full font-semibold" 
               onClick={handlePoll} 
-              disabled={!isFullyConnected || isPolling}
+              disabled={!isConfigured || isPolling}
             >
               <RefreshCw className={`mr-2 h-4 w-4 ${isPolling ? 'animate-spin' : ''}`} />
               Force Sync

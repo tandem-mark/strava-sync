@@ -4,11 +4,9 @@ import {
   useUpdateConfig, 
   useGetStatus, 
   useListSlackChannels, 
-  useListStravaClubs,
   getGetConfigQueryKey,
   getGetStatusQueryKey,
-  getListSlackChannelsQueryKey,
-  getListStravaClubsQueryKey
+  getListSlackChannelsQueryKey
 } from "@workspace/api-client-react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
@@ -16,7 +14,6 @@ import { z } from "zod";
 import type {
   BotConfig,
   SlackChannel,
-  StravaClub,
 } from "@workspace/api-client-react";
 import { toast } from "sonner";
 import { useQueryClient } from "@tanstack/react-query";
@@ -31,7 +28,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Save, AlertCircle, Copy, ExternalLink } from "lucide-react";
 
 const configSchema = z.object({
-  stravaClubId: z.string().min(1, "Club selection is required").nullable(),
   slackChannelId: z.string().min(1, "Channel selection is required").nullable(),
   runsOnly: z.boolean(),
   pollingEnabled: z.boolean(),
@@ -44,35 +40,32 @@ export default function SettingsPage() {
   const queryClient = useQueryClient();
 
   const { data: status } = useGetStatus({
-    query: { queryKey: getGetStatusQueryKey() }
+    query: {
+      queryKey: getGetStatusQueryKey(),
+      refetchInterval: 15000,
+      refetchOnWindowFocus: true,
+    }
   });
 
-  const isConnected = status?.stravaConnected && status?.slackConnected;
+  const isSlackConnected = !!status?.slackConnected;
 
   const { data: config, isLoading: isConfigLoading } = useGetConfig({
     query: { 
       queryKey: getGetConfigQueryKey(),
-      enabled: isConnected
+      enabled: isSlackConnected
     }
   });
 
   const { data: channels, isLoading: isChannelsLoading } = useListSlackChannels({
     query: {
       queryKey: getListSlackChannelsQueryKey(),
-      enabled: !!status?.slackConnected
-    }
-  });
-
-  const { data: clubs, isLoading: isClubsLoading } = useListStravaClubs({
-    query: {
-      queryKey: getListStravaClubsQueryKey(),
-      enabled: !!status?.stravaConnected
+      enabled: isSlackConnected
     }
   });
 
   if (!status) return <Layout><div /></Layout>;
 
-  if (!isConnected) {
+  if (!isSlackConnected) {
     return (
       <Layout>
         <div className="space-y-6 max-w-2xl mx-auto">
@@ -87,20 +80,19 @@ export default function SettingsPage() {
                 <CardTitle>Connections Required</CardTitle>
               </div>
               <CardDescription>
-                You must connect both Strava and Slack in the Replit integrations panel before configuring the bot.
+                Connect Slack in the Replit Integrations panel to choose a posting destination. Individual runners authorize Strava with activity access using the share link below.
               </CardDescription>
             </CardHeader>
           </Card>
+          <AuthorizationCard />
         </div>
       </Layout>
     );
   }
 
-  // Mount the form only once config AND both option lists are loaded, so the
-  // selects are created with their saved values and matching items in place.
-  // (Mounting the Radix Selects before their items exist causes the controlled
-  // value to be cleared, losing the saved selection on client-side navigation.)
-  if (isConfigLoading || isClubsLoading || isChannelsLoading || !config || !clubs || !channels) {
+  // Mount the form only once config and the Slack channel list are loaded, so
+  // the select is created with its saved value and matching items in place.
+  if (isConfigLoading || isChannelsLoading || !config || !channels) {
     return (
       <Layout>
         <div className="space-y-6 max-w-2xl mx-auto">
@@ -117,7 +109,7 @@ export default function SettingsPage() {
     );
   }
 
-  return <ConfigForm config={config} clubs={clubs} channels={channels} />;
+  return <ConfigForm config={config} channels={channels} />;
 }
 
 function getAuthorizeUrl(): string {
@@ -126,11 +118,9 @@ function getAuthorizeUrl(): string {
 
 function ConfigForm({
   config,
-  clubs,
   channels,
 }: {
   config: BotConfig;
-  clubs: StravaClub[];
   channels: SlackChannel[];
 }) {
   const queryClient = useQueryClient();
@@ -139,7 +129,6 @@ function ConfigForm({
   const form = useForm<ConfigFormValues>({
     resolver: zodResolver(configSchema),
     defaultValues: {
-      stravaClubId: config.stravaClubId != null ? String(config.stravaClubId) : null,
       slackChannelId: config.slackChannelId ?? null,
       runsOnly: config.runsOnly,
       pollingEnabled: config.pollingEnabled,
@@ -148,15 +137,18 @@ function ConfigForm({
   });
 
   const onSubmit = (data: ConfigFormValues) => {
-    // Find names to submit alongside IDs
-    const club = clubs.find(c => c.id.toString() === data.stravaClubId);
     const channel = channels.find(c => c.id === data.slackChannelId);
 
     updateConfig.mutate({
       data: {
-        ...data,
-        stravaClubName: club?.name || null,
+        // Club fields are intentionally omitted. They remain in the response
+        // and in storage for backwards compatibility, while the update
+        // contract treats omitted fields as unchanged.
+        slackChannelId: data.slackChannelId,
         slackChannelName: channel?.name || null,
+        runsOnly: data.runsOnly,
+        pollingEnabled: data.pollingEnabled,
+        pollIntervalMinutes: data.pollIntervalMinutes,
       }
     }, {
       onSuccess: () => {
@@ -177,48 +169,31 @@ function ConfigForm({
       <div className="space-y-6 max-w-2xl mx-auto">
         <div>
           <h1 className="text-3xl font-bold tracking-tight">Configuration</h1>
-          <p className="text-muted-foreground mt-1">Link your club to a Slack channel and configure syncing rules.</p>
+          <p className="text-muted-foreground mt-1">Choose a Slack destination and configure syncing for individually authorized runners.</p>
         </div>
+
+        <Card className="border-primary/30 bg-primary/5">
+          <CardHeader>
+            <CardTitle>How Strava syncing works now</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-2 text-sm text-muted-foreground">
+            <p>
+              Strava removed its club activity feeds on September 1, 2026. Every runner must individually authorize this app with Strava activity access before their runs can sync.
+            </p>
+            <p>
+              The app checks authorized runners' activities and waits 30 minutes after a run finishes before posting, so there is time to update the activity title.
+            </p>
+          </CardContent>
+        </Card>
 
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
             <Card>
               <CardHeader>
                 <CardTitle>Integrations</CardTitle>
-                <CardDescription>Select the source club and destination channel.</CardDescription>
+                <CardDescription>Choose where individually authorized runs should be posted.</CardDescription>
               </CardHeader>
               <CardContent className="space-y-6">
-                <FormField
-                  control={form.control}
-                  name="stravaClubId"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Strava Club</FormLabel>
-                      <Select 
-                        onValueChange={field.onChange} 
-                        value={field.value ?? ""}
-                      >
-                        <FormControl>
-                          <SelectTrigger>
-                            <SelectValue placeholder="Select a club..." />
-                          </SelectTrigger>
-                        </FormControl>
-                        <SelectContent>
-                          {clubs?.map((club) => (
-                            <SelectItem key={club.id.toString()} value={club.id.toString()}>
-                              {club.name} {club.memberCount ? `(${club.memberCount} members)` : ''}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      <FormDescription>
-                        The bot will monitor recent activities from this club's feed.
-                      </FormDescription>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
                 <FormField
                   control={form.control}
                   name="slackChannelId"
@@ -287,7 +262,7 @@ function ConfigForm({
                       <div className="space-y-0.5">
                         <FormLabel className="text-base">Enable Automatic Sync</FormLabel>
                         <FormDescription>
-                          Periodically check the club feed for new activities.
+                          Periodically check individually authorized runners for new activities.
                         </FormDescription>
                       </div>
                       <FormControl>
@@ -344,36 +319,45 @@ function ConfigForm({
           </form>
         </Form>
 
-        <Card>
-          <CardHeader>
-            <CardTitle>Clubmate Authorization</CardTitle>
-            <CardDescription>
-              Runs from clubmates who authorize the app include a Strava link
-              and route map in Slack. Share this link with your club:
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              onClick={() => {
-                window.open(getAuthorizeUrl(), "_blank", "noopener,noreferrer");
-              }}
-            >
-              <ExternalLink className="w-4 h-4 mr-2" /> Authorize with Strava
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => {
-                void navigator.clipboard.writeText(getAuthorizeUrl());
-                toast.success("Link copied to clipboard");
-              }}
-            >
-              <Copy className="w-4 h-4 mr-2" /> Copy link
-            </Button>
-          </CardContent>
-        </Card>
+        <AuthorizationCard />
       </div>
     </Layout>
+  );
+}
+
+function AuthorizationCard() {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Clubmate Authorization</CardTitle>
+        <CardDescription>
+          Every runner must authorize the app with Strava activity access.
+          Runs from authorized clubmates include a Strava link and route map
+          in Slack. Share this link with your club:
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          data-testid="button-authorize-strava"
+          onClick={() => {
+            window.open(getAuthorizeUrl(), "_blank", "noopener,noreferrer");
+          }}
+        >
+          <ExternalLink className="w-4 h-4 mr-2" /> Authorize with Strava
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          data-testid="button-copy-authorization-link"
+          onClick={() => {
+            void navigator.clipboard.writeText(getAuthorizeUrl());
+            toast.success("Link copied to clipboard");
+          }}
+        >
+          <Copy className="w-4 h-4 mr-2" /> Copy link
+        </Button>
+      </CardContent>
+    </Card>
   );
 }

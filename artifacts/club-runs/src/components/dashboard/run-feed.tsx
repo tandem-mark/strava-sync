@@ -28,7 +28,7 @@ export function RunFeed() {
         <CardContent className="flex flex-col items-center justify-center p-12 text-center text-muted-foreground">
           <Activity className="h-12 w-12 mb-4 text-muted" />
           <p className="text-lg font-medium text-foreground">No runs synced yet</p>
-          <p className="text-sm mt-1">When athletes upload runs to the club, they will appear here.</p>
+          <p className="text-sm mt-1">When an individually authorized runner uploads a run, it will appear here.</p>
         </CardContent>
       </Card>
     );

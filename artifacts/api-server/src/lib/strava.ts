@@ -56,6 +56,33 @@ export async function getStravaToken(): Promise<string | null> {
 
 const STRAVA_API = "https://www.strava.com/api/v3";
 
+export const NO_INDIVIDUAL_AUTHORIZATION_ERROR =
+  "Individual Strava authorization is required before syncing activities.";
+
+/**
+ * The server integration token is optional. Every athlete who has completed
+ * the app's OAuth flow contributes a token that can be polled independently.
+ */
+export function getAvailableStravaTokens(
+  serverToken: string | null,
+  athleteTokens: readonly string[],
+): Set<string> {
+  const tokens = new Set(athleteTokens);
+  if (serverToken) tokens.add(serverToken);
+  return tokens;
+}
+
+export function requireAvailableStravaTokens(
+  serverToken: string | null,
+  athleteTokens: readonly string[],
+): Set<string> {
+  const tokens = getAvailableStravaTokens(serverToken, athleteTokens);
+  if (tokens.size === 0) {
+    throw new Error(NO_INDIVIDUAL_AUTHORIZATION_ERROR);
+  }
+  return tokens;
+}
+
 async function stravaGet<T>(token: string, path: string): Promise<T> {
   const res = await fetch(`${STRAVA_API}${path}`, {
     headers: { Authorization: `Bearer ${token}` },
@@ -65,6 +92,19 @@ async function stravaGet<T>(token: string, path: string): Promise<T> {
     throw new Error(`Strava API ${path} failed (${res.status}): ${body.slice(0, 300)}`);
   }
   return (await res.json()) as T;
+}
+
+/**
+ * Strava returns this error when an athlete authorized the app without
+ * granting the activity:read scope. Keep it distinct from a transient API
+ * failure so status can tell the athlete exactly how to recover.
+ */
+export function isActivityReadPermissionError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return (
+    message.includes("/athlete/activities") &&
+    /activity:read(?:_permission)?/i.test(message)
+  );
 }
 
 export interface StravaClubInfo {
@@ -87,7 +127,7 @@ export async function listAthleteClubs(
 }
 
 export interface ClubActivity {
-  /** Only available for activities fetched by ID (webhook path); the club feed omits IDs. */
+  /** Activity IDs are present on individually authorized athlete feeds. */
   stravaActivityId?: string | null;
   athleteName: string;
   activityName: string;
@@ -96,44 +136,10 @@ export interface ClubActivity {
   movingTimeSeconds: number;
   elapsedTimeSeconds: number;
   elevationGainMeters: number;
-  /** Encoded route polyline, when known (webhook / enrichment path). */
+  /** Encoded route polyline, when supplied by the athlete feed. */
   polyline?: string | null;
-  /** Activity start time, when known (direct path); the club feed omits it. */
+  /** Activity start time, when supplied by the athlete feed. */
   startDate?: Date | null;
-}
-
-interface RawClubActivity {
-  athlete?: { firstname?: string; lastname?: string };
-  name?: string;
-  type?: string;
-  sport_type?: string;
-  distance?: number;
-  moving_time?: number;
-  elapsed_time?: number;
-  total_elevation_gain?: number;
-}
-
-export async function getClubActivities(
-  token: string,
-  clubId: string,
-  perPage = 50,
-): Promise<ClubActivity[]> {
-  const raw = await stravaGet<RawClubActivity[]>(
-    token,
-    `/clubs/${encodeURIComponent(clubId)}/activities?page=1&per_page=${perPage}`,
-  );
-  return raw.map((a) => ({
-    athleteName: [a.athlete?.firstname, a.athlete?.lastname]
-      .filter(Boolean)
-      .join(" ")
-      .trim() || "Unknown athlete",
-    activityName: a.name ?? "Untitled activity",
-    activityType: a.sport_type ?? a.type ?? "Workout",
-    distanceMeters: a.distance ?? 0,
-    movingTimeSeconds: a.moving_time ?? 0,
-    elapsedTimeSeconds: a.elapsed_time ?? 0,
-    elevationGainMeters: a.total_elevation_gain ?? 0,
-  }));
 }
 
 export interface AthleteProfile {
