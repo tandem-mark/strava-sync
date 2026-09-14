@@ -59,9 +59,6 @@ export function RunFeed() {
                         : `${formatDistanceToNow(new Date(run.postedAt), { addSuffix: true })}`}
                     </p>
                   </div>
-                  <div className="hidden md:flex items-center px-2 py-1 bg-muted rounded text-xs font-medium text-muted-foreground">
-                    via {run.source}
-                  </div>
                 </div>
 
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mt-6">
