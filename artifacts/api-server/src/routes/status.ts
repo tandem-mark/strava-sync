@@ -33,6 +33,8 @@ router.get("/status", async (_req, res) => {
     // Club selection is retained in configuration for history and backwards
     // compatibility, but direct polling only needs a Slack destination.
     configured: !!config.slackChannelId,
+    pollingEnabled: config.pollingEnabled,
+    pollIntervalMinutes: config.pollIntervalMinutes,
     activityReadPermission: activityReadStatus.permission,
     activityReadError: activityReadStatus.error,
     lastPollAt: config.lastPollAt ? config.lastPollAt.toISOString() : null,

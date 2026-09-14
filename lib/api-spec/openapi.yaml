@@ -249,6 +249,12 @@ components:
         configured:
           type: boolean
           description: Whether a Slack destination is configured. The retired Strava club selection is retained for compatibility only.
+        pollingEnabled:
+          type: boolean
+          description: Whether automatic run syncing is enabled.
+        pollIntervalMinutes:
+          type: integer
+          description: Configured interval between automatic sync checks, in minutes.
         activityReadPermission:
           type: string
           enum: [granted, missing, unknown]
@@ -268,6 +274,8 @@ components:
         - stravaConnected
         - slackConnected
         - configured
+        - pollingEnabled
+        - pollIntervalMinutes
         - activityReadPermission
         - activityReadError
         - lastPollAt

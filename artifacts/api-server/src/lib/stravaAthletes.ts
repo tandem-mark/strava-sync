@@ -237,6 +237,17 @@ export interface AthleteWithToken {
   token: string;
 }
 
+export interface AthleteTokenFailure {
+  athleteId: string;
+  name: string;
+  reason: string;
+}
+
+export interface AthleteTokenStatus {
+  athletes: AthleteWithToken[];
+  failures: AthleteTokenFailure[];
+}
+
 /** Whether at least one athlete authorization is stored locally. */
 export async function hasStoredAthleteAuthorization(): Promise<boolean> {
   const rows = await db
@@ -244,6 +255,41 @@ export async function hasStoredAthleteAuthorization(): Promise<boolean> {
     .from(stravaAthletesTable)
     .limit(1);
   return rows.length > 0;
+}
+
+/**
+ * All stored athlete authorizations, retaining failures alongside successfully
+ * refreshed tokens. Aggregators can report partial authorization failures
+ * rather than silently dropping runners from their result.
+ */
+export async function listAthletesWithTokenStatus(): Promise<AthleteTokenStatus> {
+  const rows = await db.select().from(stravaAthletesTable);
+  const athletes: AthleteWithToken[] = [];
+  const failures: AthleteTokenFailure[] = [];
+  for (const row of rows) {
+    try {
+      const token =
+        row.expiresAt.getTime() - Date.now() > 60_000
+          ? row.accessToken
+          : await refreshAthleteToken(row);
+      if (token) {
+        athletes.push({ athleteId: row.athleteId, name: row.name, token });
+      } else {
+        failures.push({
+          athleteId: row.athleteId,
+          name: row.name,
+          reason: "authorization is expired, revoked, or could not be refreshed",
+        });
+      }
+    } catch {
+      failures.push({
+        athleteId: row.athleteId,
+        name: row.name,
+        reason: "authorization could not be refreshed",
+      });
+    }
+  }
+  return { athletes, failures };
 }
 
 /** All authorized athletes with a currently valid token. */

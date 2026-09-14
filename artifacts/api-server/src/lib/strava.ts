@@ -177,37 +177,45 @@ export interface OwnActivity {
 /** Recent activities of the authenticated athlete — these DO include IDs. */
 export async function listOwnActivities(
   token: string,
-  options: { sinceMs?: number; perPage?: number } = {},
+  options: { sinceMs?: number; perPage?: number; maxPages?: number } = {},
 ): Promise<OwnActivity[]> {
   const perPage = options.perPage ?? 100;
   const afterParam = options.sinceMs
     ? `&after=${Math.floor(options.sinceMs / 1000)}`
     : "";
-  const raw = await stravaGet<
-    Array<{
-      id: number;
-      name?: string;
-      type?: string;
-      sport_type?: string;
-      distance?: number;
-      moving_time?: number;
-      elapsed_time?: number;
-      total_elevation_gain?: number;
-      start_date?: string;
-      map?: { summary_polyline?: string };
-    }>
-  >(token, `/athlete/activities?page=1&per_page=${perPage}${afterParam}`);
-  return raw.map((a) => ({
-    id: a.id,
-    name: a.name ?? "",
-    activityType: a.sport_type ?? a.type ?? "Workout",
-    distanceMeters: a.distance ?? 0,
-    movingTimeSeconds: a.moving_time ?? 0,
-    elapsedTimeSeconds: a.elapsed_time ?? 0,
-    elevationGainMeters: a.total_elevation_gain ?? 0,
-    startDate: a.start_date ? new Date(a.start_date) : null,
-    polyline: a.map?.summary_polyline || null,
-  }));
+  const maxPages = options.maxPages ?? 10;
+  const activities: OwnActivity[] = [];
+  for (let page = 1; page <= maxPages; page += 1) {
+    const raw = await stravaGet<
+      Array<{
+        id: number;
+        name?: string;
+        type?: string;
+        sport_type?: string;
+        distance?: number;
+        moving_time?: number;
+        elapsed_time?: number;
+        total_elevation_gain?: number;
+        start_date?: string;
+        map?: { summary_polyline?: string };
+      }>
+    >(token, `/athlete/activities?page=${page}&per_page=${perPage}${afterParam}`);
+    activities.push(
+      ...raw.map((a) => ({
+        id: a.id,
+        name: a.name ?? "",
+        activityType: a.sport_type ?? a.type ?? "Workout",
+        distanceMeters: a.distance ?? 0,
+        movingTimeSeconds: a.moving_time ?? 0,
+        elapsedTimeSeconds: a.elapsed_time ?? 0,
+        elevationGainMeters: a.total_elevation_gain ?? 0,
+        startDate: a.start_date ? new Date(a.start_date) : null,
+        polyline: a.map?.summary_polyline || null,
+      })),
+    );
+    if (raw.length < perPage) break;
+  }
+  return activities;
 }
 
 export interface DetailedActivity {

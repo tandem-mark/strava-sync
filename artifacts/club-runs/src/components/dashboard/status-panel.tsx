@@ -4,10 +4,39 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Activity, RefreshCw, AlertTriangle, CheckCircle2 } from "lucide-react";
+import { Activity, RefreshCw, AlertTriangle, CheckCircle2, Clock3, PauseCircle } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import { toast } from "sonner";
 import { useState } from "react";
+
+type RunSyncState =
+  | "running"
+  | "paused"
+  | "awaiting"
+  | "unavailable"
+  | "failed"
+  | "overdue";
+
+const NO_INDIVIDUAL_AUTHORIZATION_ERROR =
+  "Individual Strava authorization is required before syncing activities.";
+
+/**
+ * These failures describe one runner's Strava authorization, not the sync
+ * process itself. The runner status UI owns those details, so they should
+ * never turn the overall Run Sync card into a failure.
+ */
+function isRunnerAuthorizationError(error: string): boolean {
+  return (
+    /activity:read/i.test(error) ||
+    /individual(?:ly)?\s+(?:authorized|strava\s+authorization)/i.test(error) ||
+    /authorized\s+strava\s+(?:accounts?|activity|athletes?|runners?)/i.test(error) ||
+    /re-authori[sz]e/i.test(error)
+  );
+}
+
+function isNoUsableRunnerFeedError(error: string): boolean {
+  return error.trim() === NO_INDIVIDUAL_AUTHORIZATION_ERROR;
+}
 
 export function StatusPanel() {
   const queryClient = useQueryClient();
@@ -54,54 +83,131 @@ export function StatusPanel() {
   if (!status) return null;
 
   const isConfigured = status.stravaConnected && status.slackConnected && status.configured;
-  const activityAccessMissing = status.activityReadPermission === "missing";
-  // Ignore only the obsolete club-feed error; keep other persisted failures
-  // visible across restarts, including Slack and authorization failures.
+  // The retired club feed can leave an old 404 in persisted configuration.
+  // It is not a current sync failure, and individual runner authorization
+  // errors are intentionally owned by the runner status panel.
   const retiredFeedError = !!status.lastPollError &&
     /club/i.test(status.lastPollError) && /404|not found/i.test(status.lastPollError);
-  const lastError = status.activityReadError ||
-    (retiredFeedError ? null : status.lastPollError);
-  const needsActivityAccess = activityAccessMissing || !!lastError;
-  const isActive = isConfigured && !needsActivityAccess;
+  // This is different from a partial runner warning: it means the poller
+  // could not find a single usable Strava feed to check.
+  const unavailableError =
+    [status.lastPollError, status.activityReadError].find(
+      (error): error is string => !!error && isNoUsableRunnerFeedError(error),
+    ) ?? null;
+  const syncError =
+    status.lastPollError &&
+    !retiredFeedError &&
+    !unavailableError &&
+    !isRunnerAuthorizationError(status.lastPollError)
+      ? status.lastPollError
+      : null;
+  const lastPollMs = status.lastPollAt ? Date.parse(status.lastPollAt) : Number.NaN;
+  const hasLastPoll = Number.isFinite(lastPollMs);
+  const pollIntervalMs = status.pollIntervalMinutes * 60_000;
+  // The poller schedules its next check after the current check completes.
+  // Allow a small grace period so a healthy sync does not briefly flap to
+  // overdue while a scheduled timer is being set up.
+  const overdueToleranceMs = Math.max(2 * 60_000, pollIntervalMs * 0.5);
+  const isOverdue =
+    status.pollingEnabled &&
+    hasLastPoll &&
+    Date.now() - lastPollMs > pollIntervalMs + overdueToleranceMs;
+
+  let syncState: RunSyncState;
+  if (!status.pollingEnabled) {
+    syncState = "paused";
+  } else if (unavailableError) {
+    syncState = "unavailable";
+  } else if (syncError) {
+    syncState = "failed";
+  } else if (!hasLastPoll) {
+    syncState = "awaiting";
+  } else if (isOverdue) {
+    syncState = "overdue";
+  } else {
+    syncState = "running";
+  }
+
+  const lastPollDescription = hasLastPoll
+    ? `Last checked ${formatDistanceToNow(new Date(lastPollMs), { addSuffix: true })}`
+    : "No sync check has completed yet.";
+  const stateDetails: Record<
+    RunSyncState,
+    {
+      label: string;
+      description: string;
+      icon: typeof CheckCircle2;
+      iconClassName: string;
+    }
+  > = {
+    running: {
+      label: "Running",
+      description: lastPollDescription,
+      icon: CheckCircle2,
+      iconClassName: "text-emerald-500",
+    },
+    paused: {
+      label: "Paused",
+      description: "Automatic syncing is disabled.",
+      icon: PauseCircle,
+      iconClassName: "text-muted-foreground",
+    },
+    awaiting: {
+      label: "Awaiting first check",
+      description: "The first automatic sync check has not run yet.",
+      icon: Clock3,
+      iconClassName: "text-amber-500",
+    },
+    unavailable: {
+      label: "Sync unavailable",
+      description: "No usable Strava runner feeds are available.",
+      icon: AlertTriangle,
+      iconClassName: "text-amber-500",
+    },
+    failed: {
+      label: "Sync failed",
+      description: lastPollDescription,
+      icon: AlertTriangle,
+      iconClassName: "text-destructive",
+    },
+    overdue: {
+      label: "Sync overdue",
+      description: lastPollDescription,
+      icon: AlertTriangle,
+      iconClassName: "text-amber-500",
+    },
+  };
+  const currentState = stateDetails[syncState];
+  const StateIcon = currentState.icon;
 
   return (
     <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
       <Card>
         <CardHeader className="flex flex-row items-center justify-between pb-2 space-y-0">
-          <CardTitle className="text-sm font-medium text-muted-foreground">System Status</CardTitle>
-          {isActive ? (
-            <CheckCircle2 className="h-4 w-4 text-emerald-500" />
-          ) : (
-            <AlertTriangle className="h-4 w-4 text-amber-500" />
-          )}
+          <CardTitle className="text-sm font-medium text-muted-foreground">Run Sync</CardTitle>
+          <StateIcon className={`h-4 w-4 ${currentState.iconClassName}`} />
         </CardHeader>
         <CardContent>
-          <div className="text-2xl font-bold tracking-tight" data-testid="status-system">
-            {isActive ? "Active" : "Action Needed"}
+          <div className="text-2xl font-bold tracking-tight" data-testid="status-run-sync">
+            {currentState.label}
           </div>
           <p className="text-xs text-muted-foreground mt-1">
-            {!status.stravaConnected && "Individual Strava authorization required. "}
-            {!status.slackConnected && "Missing Slack auth. "}
-            {activityAccessMissing && "Missing Strava activity access for one or more authorized runners. "}
-            {!activityAccessMissing && status.activityReadError && "Could not verify runner activity access. "}
-            {(status.stravaConnected && status.slackConnected && !status.configured) && "Configuration required."}
-            {isConfigured && !needsActivityAccess && (
-              status.lastPollAt 
-                ? `Last checked ${formatDistanceToNow(new Date(status.lastPollAt), { addSuffix: true })}`
-                : "Awaiting first poll..."
-            )}
+            {currentState.description}
           </p>
-          {lastError && (
+          {syncState === "unavailable" && unavailableError && (
+            <div
+              className="mt-2 text-xs text-amber-700 bg-amber-500/10 p-2 rounded-md border border-amber-500/20"
+              data-testid="status-sync-unavailable"
+            >
+              {unavailableError}
+            </div>
+          )}
+          {syncState === "failed" && syncError && (
             <div
               className="mt-2 text-xs text-destructive bg-destructive/10 p-2 rounded-md border border-destructive/20"
-              data-testid="status-activity-access-error"
+              data-testid="status-sync-error"
             >
-              {lastError}
-              {activityAccessMissing && (
-                <span className="block mt-1 text-destructive/80">
-                  Ask the affected runner to re-authorize with Strava activity access.
-                </span>
-              )}
+              {syncError}
             </div>
           )}
         </CardContent>

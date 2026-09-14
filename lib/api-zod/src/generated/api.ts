@@ -67,6 +67,8 @@ export const GetStatusResponse = zod.object({
   "stravaConnected": zod.boolean(),
   "slackConnected": zod.boolean(),
   "configured": zod.boolean().describe('Whether a Slack destination is configured. The retired Strava club selection is retained for compatibility only.'),
+  "pollingEnabled": zod.boolean().describe('Whether automatic run syncing is enabled.'),
+  "pollIntervalMinutes": zod.number().describe('Configured interval between automatic sync checks, in minutes.'),
   "activityReadPermission": zod.enum(['granted', 'missing', 'unknown']).describe('Whether the latest direct athlete poll had activity:read access.'),
   "activityReadError": zod.string().nullable().describe('Actionable details when an authorized athlete is missing activity:read permission.'),
   "lastPollAt": zod.string().nullable(),

@@ -62,6 +62,10 @@ export interface BotStatus {
   slackConnected: boolean;
   /** Whether a Slack destination is configured. The retired Strava club selection is retained for compatibility only. */
   configured: boolean;
+  /** Whether automatic run syncing is enabled. */
+  pollingEnabled: boolean;
+  /** Configured interval between automatic sync checks, in minutes. */
+  pollIntervalMinutes: number;
   /** Whether the latest direct athlete poll had activity:read access. */
   activityReadPermission: BotStatusActivityReadPermission;
   /**

@@ -1,1 +1,2 @@
+- [Weekly recap decisions](weekly-recap-decisions.md) — Berlin local-time weeks; ambiguous Slack delivery must not be retried automatically.
 - [Strava→Slack bot constraints](strava-slack-bot.md) — club feeds retired September 2026; individual athlete authorization required, intentional posting delay, Slack API constraints.
