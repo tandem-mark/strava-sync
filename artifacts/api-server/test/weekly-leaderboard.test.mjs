@@ -301,32 +301,37 @@ test("weekly leaderboard message medals the top 3 names", async () => {
   ];
 
   const message = buildWeeklyLeaderboardMessage(runners, window);
-  assert.match(message.text, /1\) Alice 🥇 — 21\.10 km \(2 runs\)/);
-  assert.match(message.text, /2\) Bob 🥈 — 18\.00 km \(1 run\)/);
-  assert.match(message.text, /3\) Cara 🥉 — 12\.50 km \(3 runs\)/);
-  assert.match(message.text, /4\) Dan — 10\.00 km \(1 run\)/);
-  assert.doesNotMatch(message.text, /4\) Dan .*[🥇🥈🥉]/);
+  assert.match(message.text, /1\. Alice 🥇 — 21\.10 km \(2 runs\)/);
+  assert.match(message.text, /2\. Bob 🥈 — 18\.00 km \(1 run\)/);
+  assert.match(message.text, /3\. Cara 🥉 — 12\.50 km \(3 runs\)/);
+  assert.match(message.text, /4\. Dan — 10\.00 km \(1 run\)/);
+  assert.doesNotMatch(message.text, /4\. Dan .*[🥇🥈🥉]/);
 
-  const runnerBlocks = message.blocks.filter(
-    (block) =>
-      block.type === "section" && block.text?.type === "plain_text",
-  );
+  const rankingBlocks = message.blocks.filter((block) => block.type === "rich_text");
+  assert.equal(rankingBlocks.length, 1);
+  const lists = rankingBlocks[0].elements;
+  assert.equal(lists.length, 2);
+  assert.equal(lists[0].type, "rich_text_list");
+  assert.equal(lists[0].style, "ordered");
+  assert.equal(lists[0].elements.length, 3);
+  assert.equal(lists[1].type, "rich_text_list");
+  assert.equal(lists[1].style, "ordered");
+  assert.equal(lists[1].offset, 3);
+  assert.equal(lists[1].elements.length, 1);
   assert.deepEqual(
-    runnerBlocks.map((block) => block.text.text),
-    [
-      "1) Alice 🥇 — 21.10 km (2 runs)",
-      "2) Bob 🥈 — 18.00 km (1 run)",
-      "3) Cara 🥉 — 12.50 km (3 runs)",
-      "4) Dan — 10.00 km (1 run)",
-    ],
+    lists[0].elements.map((item) =>
+      item.elements.filter((part) => part.type === "emoji").map((part) => part.name),
+    ),
+    [["first_place_medal"], ["second_place_medal"], ["third_place_medal"]],
   );
   assert.equal(
-    message.blocks.filter((block) => block.type === "rich_text").length,
-    0,
+    lists[1].elements[0].elements.find((part) => part.type === "text" && part.text === "Dan")
+      ?.text,
+    "Dan",
   );
 });
 
-test("weekly leaderboard blocks keep all 10 runners", async () => {
+test("weekly leaderboard keeps top 10 in one block as two lists", async () => {
   const { buildWeeklyLeaderboardMessage, getCurrentWeeklyWindow } =
     await loadLeaderboardModule();
   const window = getCurrentWeeklyWindow(new Date("2024-04-01T07:00:00Z"));
@@ -338,15 +343,39 @@ test("weekly leaderboard blocks keep all 10 runners", async () => {
   }));
 
   const message = buildWeeklyLeaderboardMessage(runners, window);
-  const runnerLines = message.blocks
-    .filter((block) => block.type === "section" && block.text?.type === "plain_text")
-    .map((block) => block.text.text);
-  assert.equal(runnerLines.length, 10);
-  assert.match(runnerLines[0], /1\) Runner 1 🥇/);
-  assert.match(runnerLines[9], /10\) Runner 10 — 11\.00 km \(1 run\)/);
-  for (const line of runnerLines) {
-    assert.match(message.text, new RegExp(line.replace(/[()]/g, "\\$&")));
-  }
+  const rankingBlocks = message.blocks.filter((block) => block.type === "rich_text");
+  assert.equal(rankingBlocks.length, 1);
+  const [top, rest] = rankingBlocks[0].elements;
+  assert.equal(top.elements.length, 3);
+  assert.equal(rest.elements.length, 7);
+  assert.equal(rest.offset, 3);
+  assert.deepEqual(
+    rest.elements.map((item) => item.elements[0].text),
+    [
+      "Runner 4",
+      "Runner 5",
+      "Runner 6",
+      "Runner 7",
+      "Runner 8",
+      "Runner 9",
+      "Runner 10",
+    ],
+  );
+  assert.match(message.text, /10\. Runner 10 — 11\.00 km \(1 run\)/);
+});
+
+test("weekly leaderboard with 3 or fewer runners is still one block", async () => {
+  const { buildWeeklyLeaderboardMessage, getCurrentWeeklyWindow } =
+    await loadLeaderboardModule();
+  const window = getCurrentWeeklyWindow(new Date("2024-04-01T07:00:00Z"));
+  const message = buildWeeklyLeaderboardMessage(
+    [{ athleteId: "1", athleteName: "Alice", distanceKm: 5, activityCount: 1 }],
+    window,
+  );
+  const rankingBlocks = message.blocks.filter((block) => block.type === "rich_text");
+  assert.equal(rankingBlocks.length, 1);
+  assert.equal(rankingBlocks[0].elements.length, 1);
+  assert.equal(rankingBlocks[0].elements[0].elements.length, 1);
 });
 
 test("weekly collection includes env owner, prefers stored auth by athlete ID, and overlaps Strava after", async () => {
