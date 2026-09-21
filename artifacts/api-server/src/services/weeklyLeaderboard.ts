@@ -24,6 +24,8 @@ import { getBotConfig } from "./config";
 
 export const WEEKLY_LEADERBOARD_TIME_ZONE = "Europe/Berlin";
 export const WEEKLY_LEADERBOARD_HOUR = 9;
+export const WEEKLY_LEADERBOARD_LIMIT = 10;
+const WEEKLY_LEADERBOARD_MEDALS = ["🥇", "🥈", "🥉"] as const;
 const WEEKLY_RETRY_MS = 5 * 60 * 1000;
 
 const berlinDateFormatter = new Intl.DateTimeFormat("en-CA", {
@@ -211,7 +213,7 @@ function isRunType(activityType: string): boolean {
  */
 export function rankWeeklyActivities(
   activities: readonly WeeklyActivity[],
-  limit = 5,
+  limit = WEEKLY_LEADERBOARD_LIMIT,
 ): WeeklyRunner[] {
   const seenActivityIds = new Set<string>();
   const byAthlete = new Map<
@@ -268,6 +270,14 @@ function escapeSlackText(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
+function formatRunnerLine(runner: WeeklyRunner, index: number): string {
+  const medal = WEEKLY_LEADERBOARD_MEDALS[index];
+  const name = escapeSlackText(runner.athleteName);
+  const decoratedName = medal ? `${name} ${medal}` : name;
+  const runLabel = runner.activityCount === 1 ? "run" : "runs";
+  return `${index + 1}. ${decoratedName} — ${runner.distanceKm.toFixed(2)} km (${runner.activityCount} ${runLabel})`;
+}
+
 function formatWindow(window: WeeklyWindow): string {
   const formatter = new Intl.DateTimeFormat("en-GB", {
     timeZone: WEEKLY_LEADERBOARD_TIME_ZONE,
@@ -285,10 +295,7 @@ export function buildWeeklyLeaderboardMessage(
   const period = formatWindow(window);
   const lines =
     runners.length > 0
-      ? runners.map(
-          (runner, index) =>
-            `${index + 1}. ${escapeSlackText(runner.athleteName)} — ${runner.distanceKm.toFixed(2)} km (${runner.activityCount} run${runner.activityCount === 1 ? "" : "s"})`,
-        )
+      ? runners.map((runner, index) => formatRunnerLine(runner, index))
       : ["No runs were recorded in this window."];
   const failureLines = failures.map(
     (failure) =>

@@ -270,6 +270,44 @@ test("weekly ranking deduplicates activity IDs before grouping and sums km", asy
   );
 });
 
+test("weekly ranking keeps a top 10 by distance", async () => {
+  const { rankWeeklyActivities } = await loadLeaderboardModule();
+  const activities = Array.from({ length: 12 }, (_, index) =>
+    activity(
+      `run-${index}`,
+      `athlete-${index}`,
+      `Runner ${index}`,
+      (12 - index) * 1_000,
+    ),
+  );
+
+  const runners = rankWeeklyActivities(activities);
+  assert.equal(runners.length, 10);
+  assert.deepEqual(
+    runners.map((runner) => runner.athleteId),
+    Array.from({ length: 10 }, (_, index) => `athlete-${index}`),
+  );
+});
+
+test("weekly leaderboard message medals the top 3 names", async () => {
+  const { buildWeeklyLeaderboardMessage, getCurrentWeeklyWindow } =
+    await loadLeaderboardModule();
+  const window = getCurrentWeeklyWindow(new Date("2024-04-01T07:00:00Z"));
+  const runners = [
+    { athleteId: "1", athleteName: "Alice", distanceKm: 21.1, activityCount: 2 },
+    { athleteId: "2", athleteName: "Bob", distanceKm: 18, activityCount: 1 },
+    { athleteId: "3", athleteName: "Cara", distanceKm: 12.5, activityCount: 3 },
+    { athleteId: "4", athleteName: "Dan", distanceKm: 10, activityCount: 1 },
+  ];
+
+  const message = buildWeeklyLeaderboardMessage(runners, window);
+  assert.match(message.text, /1\. Alice 🥇 — 21\.10 km \(2 runs\)/);
+  assert.match(message.text, /2\. Bob 🥈 — 18\.00 km \(1 run\)/);
+  assert.match(message.text, /3\. Cara 🥉 — 12\.50 km \(3 runs\)/);
+  assert.match(message.text, /4\. Dan — 10\.00 km \(1 run\)/);
+  assert.doesNotMatch(message.text, /4\. Dan .*[🥇🥈🥉]/);
+});
+
 test("weekly collection includes env owner, prefers stored auth by athlete ID, and overlaps Strava after", async () => {
   const { collectWeeklyActivities, getCurrentWeeklyWindow } =
     await loadLeaderboardModule();
