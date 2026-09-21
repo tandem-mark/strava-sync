@@ -31,7 +31,8 @@ import type {
   PostedRun,
   PostsSummary,
   SlackChannel,
-  StravaClub
+  StravaClub,
+  WeeklyLeaderboardTestSendResult
 } from './api.schemas';
 
 import { customFetch } from '../custom-fetch';
@@ -749,4 +750,76 @@ export function useListStravaClubs<TData = Awaited<ReturnType<typeof listStravaC
 
 
 
+
+export const getTestSendWeeklyLeaderboardUrl = () => {
+
+
+
+
+  return `/api/admin/weekly-leaderboard/test`
+}
+
+/**
+ * Requires a short-lived HMAC-signed operator request and accepts no request body.
+ * @summary Send a one-time production leaderboard to the fixed test channel
+ */
+export const testSendWeeklyLeaderboard = async ( options?: RequestInit): Promise<WeeklyLeaderboardTestSendResult> => {
+
+  return customFetch<WeeklyLeaderboardTestSendResult>(getTestSendWeeklyLeaderboardUrl(),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getTestSendWeeklyLeaderboardMutationOptions = <TError = ErrorType<ErrorMessage>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof testSendWeeklyLeaderboard>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof testSendWeeklyLeaderboard>>, TError,void, TContext> => {
+
+const mutationKey = ['testSendWeeklyLeaderboard'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof testSendWeeklyLeaderboard>>, void> = () => {
+
+
+          return  testSendWeeklyLeaderboard(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type TestSendWeeklyLeaderboardMutationResult = NonNullable<Awaited<ReturnType<typeof testSendWeeklyLeaderboard>>>
+
+    export type TestSendWeeklyLeaderboardMutationError = ErrorType<ErrorMessage>
+
+    /**
+ * @summary Send a one-time production leaderboard to the fixed test channel
+ */
+export const useTestSendWeeklyLeaderboard = <TError = ErrorType<ErrorMessage>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof testSendWeeklyLeaderboard>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof testSendWeeklyLeaderboard>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getTestSendWeeklyLeaderboardMutationOptions(options));
+    }
 

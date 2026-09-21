@@ -20,3 +20,5 @@ export * from './postedRunSource';
 export * from './postsSummary';
 export * from './slackChannel';
 export * from './stravaClub';
+export * from './weeklyLeaderboardTestSendResult';
+export * from './weeklyLeaderboardTestSendResultStatus';

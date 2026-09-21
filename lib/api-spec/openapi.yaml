@@ -20,6 +20,8 @@ tags:
     description: Slack helpers
   - name: strava
     description: Strava helpers
+  - name: admin
+    description: Protected operator actions
 paths:
   /healthz:
     get:
@@ -179,6 +181,68 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorMessage"
+  /admin/weekly-leaderboard/test:
+    post:
+      operationId: testSendWeeklyLeaderboard
+      tags: [admin]
+      summary: Send a one-time production leaderboard to the fixed test channel
+      description: Requires a short-lived HMAC-signed operator request and accepts no request body.
+      parameters:
+        - name: x-leaderboard-timestamp
+          in: header
+          required: true
+          schema:
+            type: string
+            pattern: '^[0-9]+$'
+        - name: x-leaderboard-request-id
+          in: header
+          required: true
+          schema:
+            type: string
+            pattern: '^[0-9a-fA-F-]{36}$'
+        - name: x-leaderboard-signature
+          in: header
+          required: true
+          schema:
+            type: string
+            pattern: '^[0-9a-f]{64}$'
+      responses:
+        "200":
+          description: Test leaderboard sent
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WeeklyLeaderboardTestSendResult"
+        "400":
+          description: Request body or signed headers are invalid
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "401":
+          description: Signature is missing, expired, or invalid
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "403":
+          description: Endpoint is unavailable outside production
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "409":
+          description: Request ID was already claimed or no current window exists
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "500":
+          description: Test delivery failed or server configuration is unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
 components:
   schemas:
     HealthStatus:
@@ -195,6 +259,21 @@ components:
           type: string
       required:
         - error
+    WeeklyLeaderboardTestSendResult:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [sent]
+        requestId:
+          type: string
+          pattern: '^[0-9a-fA-F-]{36}$'
+        weekKey:
+          type: string
+      required:
+        - status
+        - requestId
+        - weekKey
     BotConfig:
       type: object
       properties:

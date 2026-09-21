@@ -13,6 +13,20 @@ export interface ErrorMessage {
   error: string;
 }
 
+export type WeeklyLeaderboardTestSendResultStatus = typeof WeeklyLeaderboardTestSendResultStatus[keyof typeof WeeklyLeaderboardTestSendResultStatus];
+
+
+export const WeeklyLeaderboardTestSendResultStatus = {
+  sent: 'sent',
+} as const;
+
+export interface WeeklyLeaderboardTestSendResult {
+  status: WeeklyLeaderboardTestSendResultStatus;
+  /** @pattern ^[0-9a-fA-F-]{36}$ */
+  requestId: string;
+  weekKey: string;
+}
+
 export interface BotConfig {
   /** @nullable */
   stravaClubId: string | null;

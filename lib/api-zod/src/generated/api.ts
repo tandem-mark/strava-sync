@@ -152,3 +152,28 @@ export const ListStravaClubsResponseItem = zod.object({
 export const ListStravaClubsResponse = zod.array(ListStravaClubsResponseItem)
 
 
+/**
+ * Requires a short-lived HMAC-signed operator request and accepts no request body.
+ * @summary Send a one-time production leaderboard to the fixed test channel
+ */
+export const testSendWeeklyLeaderboardHeaderXLeaderboardTimestampRegExp = new RegExp('^[0-9]+$');
+export const testSendWeeklyLeaderboardHeaderXLeaderboardRequestIdRegExp = new RegExp('^[0-9a-fA-F-]{36}$');
+export const testSendWeeklyLeaderboardHeaderXLeaderboardSignatureRegExp = new RegExp('^[0-9a-f]{64}$');
+
+
+export const TestSendWeeklyLeaderboardHeader = zod.object({
+  "x-leaderboard-timestamp": zod.string().regex(testSendWeeklyLeaderboardHeaderXLeaderboardTimestampRegExp),
+  "x-leaderboard-request-id": zod.string().regex(testSendWeeklyLeaderboardHeaderXLeaderboardRequestIdRegExp),
+  "x-leaderboard-signature": zod.string().regex(testSendWeeklyLeaderboardHeaderXLeaderboardSignatureRegExp)
+})
+
+export const testSendWeeklyLeaderboardResponseRequestIdRegExp = new RegExp('^[0-9a-fA-F-]{36}$');
+
+
+export const TestSendWeeklyLeaderboardResponse = zod.object({
+  "status": zod.enum(['sent']),
+  "requestId": zod.string().regex(testSendWeeklyLeaderboardResponseRequestIdRegExp),
+  "weekKey": zod.string()
+})
+
+
