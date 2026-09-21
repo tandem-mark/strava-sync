@@ -26,11 +26,6 @@ export const WEEKLY_LEADERBOARD_TIME_ZONE = "Europe/Berlin";
 export const WEEKLY_LEADERBOARD_HOUR = 9;
 export const WEEKLY_LEADERBOARD_LIMIT = 10;
 const WEEKLY_LEADERBOARD_MEDALS = ["🥇", "🥈", "🥉"] as const;
-const WEEKLY_LEADERBOARD_MEDAL_EMOJI = [
-  "first_place_medal",
-  "second_place_medal",
-  "third_place_medal",
-] as const;
 const WEEKLY_RETRY_MS = 5 * 60 * 1000;
 
 const berlinDateFormatter = new Intl.DateTimeFormat("en-CA", {
@@ -275,38 +270,25 @@ function escapeSlackText(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
-function formatRunnerStats(runner: WeeklyRunner): string {
-  const runLabel = runner.activityCount === 1 ? "run" : "runs";
-  return ` — ${runner.distanceKm.toFixed(2)} km (${runner.activityCount} ${runLabel})`;
-}
-
-function formatRunnerLine(runner: WeeklyRunner, index: number): string {
+function formatRunnerLine(
+  runner: WeeklyRunner,
+  index: number,
+  escapeName = false,
+): string {
+  const name = escapeName
+    ? escapeSlackText(runner.athleteName)
+    : runner.athleteName;
   const medal = WEEKLY_LEADERBOARD_MEDALS[index];
-  const name = escapeSlackText(runner.athleteName);
   const decoratedName = medal ? `${name} ${medal}` : name;
-  return `${index + 1}. ${decoratedName}${formatRunnerStats(runner)}`;
+  const runLabel = runner.activityCount === 1 ? "run" : "runs";
+  return `${index + 1}) ${decoratedName} — ${runner.distanceKm.toFixed(2)} km (${runner.activityCount} ${runLabel})`;
 }
 
-function buildRunnerListItem(runner: WeeklyRunner, index: number): unknown {
-  const medal = WEEKLY_LEADERBOARD_MEDAL_EMOJI[index];
-  const elements: unknown[] = [{ type: "text", text: runner.athleteName }];
-  if (medal) {
-    elements.push({ type: "text", text: " " }, { type: "emoji", name: medal });
-  }
-  elements.push({ type: "text", text: formatRunnerStats(runner) });
-  return { type: "rich_text_section", elements };
-}
-
-function buildRunnerListBlock(runners: readonly WeeklyRunner[]): unknown {
+function buildRunnerLineBlock(line: string): unknown {
   return {
-    type: "rich_text",
-    elements: [
-      {
-        type: "rich_text_list",
-        style: "ordered",
-        elements: runners.map((runner, index) => buildRunnerListItem(runner, index)),
-      },
-    ],
+    type: "section",
+    expand: true,
+    text: { type: "plain_text", emoji: true, text: line },
   };
 }
 
@@ -329,6 +311,10 @@ export function buildWeeklyLeaderboardMessage(
     runners.length > 0
       ? runners.map((runner, index) => formatRunnerLine(runner, index))
       : ["No runs were recorded in this window."];
+  const fallbackLines =
+    runners.length > 0
+      ? runners.map((runner, index) => formatRunnerLine(runner, index, true))
+      : lines;
   const failureLines = failures.map(
     (failure) =>
       `${escapeSlackText(toShortName(failure.name))}: ${escapeSlackText(failure.reason)}`,
@@ -337,7 +323,7 @@ export function buildWeeklyLeaderboardMessage(
     failureLines.length > 0
       ? `\n\n:warning: Activity data was unavailable for some authorized runners. Re-authorize affected Strava accounts with activity:read access:\n${failureLines.map((line) => `• ${line}`).join("\n")}`
       : "";
-  const text = `:trophy: *Weekly running leaderboard*\n_Window: ${period}_\n${lines.join("\n")}${warning}`;
+  const text = `:trophy: *Weekly running leaderboard*\n_Window: ${period}_\n${fallbackLines.join("\n")}${warning}`;
 
   const blocks: unknown[] = [
     {
@@ -348,16 +334,8 @@ export function buildWeeklyLeaderboardMessage(
       type: "context",
       elements: [{ type: "mrkdwn", text: `*Window:* ${period}` }],
     },
+    ...lines.map((line) => buildRunnerLineBlock(line)),
   ];
-  if (runners.length > 0) {
-    blocks.push(buildRunnerListBlock(runners));
-  } else {
-    blocks.push({
-      type: "section",
-      expand: true,
-      text: { type: "mrkdwn", text: lines[0] },
-    });
-  }
   if (warning) {
     blocks.push({
       type: "section",

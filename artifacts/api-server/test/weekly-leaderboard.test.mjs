@@ -301,29 +301,52 @@ test("weekly leaderboard message medals the top 3 names", async () => {
   ];
 
   const message = buildWeeklyLeaderboardMessage(runners, window);
-  assert.match(message.text, /1\. Alice 🥇 — 21\.10 km \(2 runs\)/);
-  assert.match(message.text, /2\. Bob 🥈 — 18\.00 km \(1 run\)/);
-  assert.match(message.text, /3\. Cara 🥉 — 12\.50 km \(3 runs\)/);
-  assert.match(message.text, /4\. Dan — 10\.00 km \(1 run\)/);
-  assert.doesNotMatch(message.text, /4\. Dan .*[🥇🥈🥉]/);
+  assert.match(message.text, /1\) Alice 🥇 — 21\.10 km \(2 runs\)/);
+  assert.match(message.text, /2\) Bob 🥈 — 18\.00 km \(1 run\)/);
+  assert.match(message.text, /3\) Cara 🥉 — 12\.50 km \(3 runs\)/);
+  assert.match(message.text, /4\) Dan — 10\.00 km \(1 run\)/);
+  assert.doesNotMatch(message.text, /4\) Dan .*[🥇🥈🥉]/);
 
-  const list = message.blocks.find((block) => block.type === "rich_text")
-    ?.elements?.[0];
-  assert.equal(list?.type, "rich_text_list");
-  assert.equal(list?.style, "ordered");
-  assert.equal(list?.elements?.length, 4);
-  assert.deepEqual(
-    list.elements.map((item) =>
-      item.elements
-        .filter((part) => part.type === "emoji")
-        .map((part) => part.name),
-    ),
-    [["first_place_medal"], ["second_place_medal"], ["third_place_medal"], []],
+  const runnerBlocks = message.blocks.filter(
+    (block) =>
+      block.type === "section" && block.text?.type === "plain_text",
   );
   assert.deepEqual(
-    list.elements[3].elements.map((part) => part.text),
-    ["Dan", " — 10.00 km (1 run)"],
+    runnerBlocks.map((block) => block.text.text),
+    [
+      "1) Alice 🥇 — 21.10 km (2 runs)",
+      "2) Bob 🥈 — 18.00 km (1 run)",
+      "3) Cara 🥉 — 12.50 km (3 runs)",
+      "4) Dan — 10.00 km (1 run)",
+    ],
   );
+  assert.equal(
+    message.blocks.filter((block) => block.type === "rich_text").length,
+    0,
+  );
+});
+
+test("weekly leaderboard blocks keep all 10 runners", async () => {
+  const { buildWeeklyLeaderboardMessage, getCurrentWeeklyWindow } =
+    await loadLeaderboardModule();
+  const window = getCurrentWeeklyWindow(new Date("2024-04-01T07:00:00Z"));
+  const runners = Array.from({ length: 10 }, (_, index) => ({
+    athleteId: String(index + 1),
+    athleteName: `Runner ${index + 1}`,
+    distanceKm: 20 - index,
+    activityCount: 1,
+  }));
+
+  const message = buildWeeklyLeaderboardMessage(runners, window);
+  const runnerLines = message.blocks
+    .filter((block) => block.type === "section" && block.text?.type === "plain_text")
+    .map((block) => block.text.text);
+  assert.equal(runnerLines.length, 10);
+  assert.match(runnerLines[0], /1\) Runner 1 🥇/);
+  assert.match(runnerLines[9], /10\) Runner 10 — 11\.00 km \(1 run\)/);
+  for (const line of runnerLines) {
+    assert.match(message.text, new RegExp(line.replace(/[()]/g, "\\$&")));
+  }
 });
 
 test("weekly collection includes env owner, prefers stored auth by athlete ID, and overlaps Strava after", async () => {
