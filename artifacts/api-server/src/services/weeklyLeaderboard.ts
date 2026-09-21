@@ -26,6 +26,11 @@ export const WEEKLY_LEADERBOARD_TIME_ZONE = "Europe/Berlin";
 export const WEEKLY_LEADERBOARD_HOUR = 9;
 export const WEEKLY_LEADERBOARD_LIMIT = 10;
 const WEEKLY_LEADERBOARD_MEDALS = ["🥇", "🥈", "🥉"] as const;
+const WEEKLY_LEADERBOARD_MEDAL_EMOJI = [
+  "first_place_medal",
+  "second_place_medal",
+  "third_place_medal",
+] as const;
 const WEEKLY_RETRY_MS = 5 * 60 * 1000;
 
 const berlinDateFormatter = new Intl.DateTimeFormat("en-CA", {
@@ -270,12 +275,39 @@ function escapeSlackText(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
+function formatRunnerStats(runner: WeeklyRunner): string {
+  const runLabel = runner.activityCount === 1 ? "run" : "runs";
+  return ` — ${runner.distanceKm.toFixed(2)} km (${runner.activityCount} ${runLabel})`;
+}
+
 function formatRunnerLine(runner: WeeklyRunner, index: number): string {
   const medal = WEEKLY_LEADERBOARD_MEDALS[index];
   const name = escapeSlackText(runner.athleteName);
   const decoratedName = medal ? `${name} ${medal}` : name;
-  const runLabel = runner.activityCount === 1 ? "run" : "runs";
-  return `${index + 1}. ${decoratedName} — ${runner.distanceKm.toFixed(2)} km (${runner.activityCount} ${runLabel})`;
+  return `${index + 1}. ${decoratedName}${formatRunnerStats(runner)}`;
+}
+
+function buildRunnerListItem(runner: WeeklyRunner, index: number): unknown {
+  const medal = WEEKLY_LEADERBOARD_MEDAL_EMOJI[index];
+  const elements: unknown[] = [{ type: "text", text: runner.athleteName }];
+  if (medal) {
+    elements.push({ type: "text", text: " " }, { type: "emoji", name: medal });
+  }
+  elements.push({ type: "text", text: formatRunnerStats(runner) });
+  return { type: "rich_text_section", elements };
+}
+
+function buildRunnerListBlock(runners: readonly WeeklyRunner[]): unknown {
+  return {
+    type: "rich_text",
+    elements: [
+      {
+        type: "rich_text_list",
+        style: "ordered",
+        elements: runners.map((runner, index) => buildRunnerListItem(runner, index)),
+      },
+    ],
+  };
 }
 
 function formatWindow(window: WeeklyWindow): string {
@@ -316,14 +348,20 @@ export function buildWeeklyLeaderboardMessage(
       type: "context",
       elements: [{ type: "mrkdwn", text: `*Window:* ${period}` }],
     },
-    {
-      type: "section",
-      text: { type: "mrkdwn", text: lines.join("\n") },
-    },
   ];
+  if (runners.length > 0) {
+    blocks.push(buildRunnerListBlock(runners));
+  } else {
+    blocks.push({
+      type: "section",
+      expand: true,
+      text: { type: "mrkdwn", text: lines[0] },
+    });
+  }
   if (warning) {
     blocks.push({
       type: "section",
+      expand: true,
       text: { type: "mrkdwn", text: warning.trim() },
     });
   }

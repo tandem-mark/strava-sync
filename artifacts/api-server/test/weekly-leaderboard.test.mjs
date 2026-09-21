@@ -306,6 +306,24 @@ test("weekly leaderboard message medals the top 3 names", async () => {
   assert.match(message.text, /3\. Cara 🥉 — 12\.50 km \(3 runs\)/);
   assert.match(message.text, /4\. Dan — 10\.00 km \(1 run\)/);
   assert.doesNotMatch(message.text, /4\. Dan .*[🥇🥈🥉]/);
+
+  const list = message.blocks.find((block) => block.type === "rich_text")
+    ?.elements?.[0];
+  assert.equal(list?.type, "rich_text_list");
+  assert.equal(list?.style, "ordered");
+  assert.equal(list?.elements?.length, 4);
+  assert.deepEqual(
+    list.elements.map((item) =>
+      item.elements
+        .filter((part) => part.type === "emoji")
+        .map((part) => part.name),
+    ),
+    [["first_place_medal"], ["second_place_medal"], ["third_place_medal"], []],
+  );
+  assert.deepEqual(
+    list.elements[3].elements.map((part) => part.text),
+    ["Dan", " — 10.00 km (1 run)"],
+  );
 });
 
 test("weekly collection includes env owner, prefers stored auth by athlete ID, and overlaps Strava after", async () => {
