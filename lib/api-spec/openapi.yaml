@@ -23,6 +23,45 @@ tags:
   - name: admin
     description: Protected operator actions
 paths:
+  /scheduler/sync:
+    post:
+      operationId: runScheduledSync
+      tags: [admin]
+      summary: Await a protected production sync and weekly recap check
+      parameters:
+        - in: header
+          name: Authorization
+          required: true
+          schema:
+            type: string
+          description: Bearer scheduler token
+      responses:
+        "200":
+          description: Finished, not due, paused, busy, or waiting for Strava quota
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [completed, not-due, paused, busy, rate-limited]
+                  checked:
+                    type: integer
+                  posted:
+                    type: integer
+                  weekly:
+                    type: string
+                  retryAt:
+                    type: string
+                    format: date-time
+        "401":
+          description: Invalid scheduler token
+        "403":
+          description: Not production
+        "503":
+          description: Not configured or sync failed
   /healthz:
     get:
       operationId: healthCheck

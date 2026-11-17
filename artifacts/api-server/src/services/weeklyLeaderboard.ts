@@ -21,6 +21,8 @@ import {
 } from "../lib/stravaAthletes";
 import { getSlackToken, postSlackMessage } from "../lib/slack";
 import { getBotConfig } from "./config";
+import { assertSyncActive, withSyncLock } from "../lib/syncExecution";
+import { StravaRateLimitError } from "../lib/stravaRateLimit";
 
 export const WEEKLY_LEADERBOARD_TIME_ZONE = "Europe/Berlin";
 export const WEEKLY_LEADERBOARD_HOUR = 9;
@@ -414,6 +416,8 @@ export async function collectWeeklyActivities(
   try {
     serverToken = await getStravaToken();
   } catch (error) {
+    assertSyncActive();
+    if (error instanceof StravaRateLimitError) throw error;
     failures.push({
       athleteId: "server-owner",
       name: "Server Strava owner",
@@ -432,6 +436,8 @@ export async function collectWeeklyActivities(
         });
       }
     } catch (error) {
+      assertSyncActive();
+      if (error instanceof StravaRateLimitError) throw error;
       failures.push({
         athleteId: "server-owner",
         name: "Server Strava owner",
@@ -477,6 +483,8 @@ export async function collectWeeklyActivities(
         }
       }
     } catch (error) {
+      assertSyncActive();
+      if (error instanceof StravaRateLimitError) throw error;
       const reason = isActivityReadPermissionError(error)
         ? "activity:read permission is missing"
         : "activity feed could not be read";
@@ -654,7 +662,7 @@ let weeklyTimer: NodeJS.Timeout | null = null;
 async function weeklyTick(): Promise<void> {
   let scheduleAtNextMonday = false;
   try {
-    const result = await runWeeklyLeaderboard();
+    const result = await withSyncLock(() => runWeeklyLeaderboard());
     scheduleAtNextMonday =
       result.status === "sent" ||
       result.status === "already-claimed" ||
@@ -679,6 +687,10 @@ async function weeklyTick(): Promise<void> {
  * delivery; the durable claim still protects against concurrent instances.
  */
 export function startWeeklyLeaderboardScheduler(): void {
+  if (process.env.NODE_ENV === "production" && process.env.SCHEDULER_TOKEN) {
+    logger.info("External scheduler enabled; in-process weekly timer disabled");
+    return;
+  }
   if (process.env.NODE_ENV !== "production") {
     logger.info("Weekly leaderboard scheduler disabled outside production");
     return;

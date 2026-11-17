@@ -1,4 +1,9 @@
 import { getConnectorToken } from "./connections";
+import { syncFetch } from "./syncExecution";
+
+export class SlackDeliveryUncertainError extends Error {
+  constructor() { super("Slack delivery could not be confirmed; do not automatically resend"); }
+}
 
 export async function getSlackToken(): Promise<string | null> {
   return getConnectorToken(["slack"]);
@@ -9,15 +14,21 @@ async function slackApi(
   method: string,
   params: Record<string, unknown> = {},
 ): Promise<Record<string, unknown>> {
-  const res = await fetch(`https://slack.com/api/${method}`, {
+  let data: Record<string, unknown>;
+  try {
+    const res = await syncFetch(`https://slack.com/api/${method}`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
       "Content-Type": "application/json; charset=utf-8",
     },
     body: JSON.stringify(params),
-  });
-  const data = (await res.json()) as Record<string, unknown>;
+    });
+    if (!res.ok) throw new SlackDeliveryUncertainError();
+    data = (await res.json()) as Record<string, unknown>;
+  } catch {
+    throw new SlackDeliveryUncertainError();
+  }
   if (!data.ok) {
     throw new Error(`Slack API ${method} failed: ${String(data.error)}`);
   }

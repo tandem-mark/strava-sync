@@ -1,6 +1,7 @@
 import { build } from "esbuild";
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { syncStubs } from "./sync-stubs.mjs";
 
 let leaderboard;
 
@@ -137,6 +138,7 @@ async function loadLeaderboardModule() {
     platform: "node",
     write: false,
     plugins: [
+      syncStubs,
       {
         name: "weekly-leaderboard-test-stubs",
         setup(pluginBuild) {

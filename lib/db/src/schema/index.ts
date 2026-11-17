@@ -4,3 +4,4 @@ export * from "./stravaAthletes";
 export * from "./seenActivities";
 export * from "./weeklyLeaderboardClaims";
 export * from "./weeklyLeaderboardTestSendClaims";
+export * from "./syncState";

@@ -18,3 +18,6 @@ description: Timezone interpretation and duplicate-avoidance tradeoff for weekly
 - Autoscale background timers alone are not sufficient for regular syncing.
   **Why:** Production investigation on 2026-11-15 found a process shutdown followed by roughly 62 hours without execution, until a dashboard visit/manual sync woke it. Strava read-rate-limit errors also preceded shutdown.
   **How to apply:** Use an independently scheduled authenticated request that awaits bounded sync work, with rate-limit handling and durable catch-up. Do not present health pings or a shorter in-process timer as a reliable scheduler.
+- The user chose external scheduling while retaining Autoscale after comparing always-on hosting costs.
+  **Why:** Regular syncing must no longer depend on dashboard visits, without switching to a Reserved VM.
+  **How to apply:** Treat external scheduler activation and monitoring as part of delivery, not just an endpoint implementation; do not claim the outage remedied before the published endpoint receives scheduled requests.

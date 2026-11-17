@@ -150,6 +150,25 @@ export interface StravaClub {
   memberCount: number | null;
 }
 
+export type RunScheduledSync200Status = typeof RunScheduledSync200Status[keyof typeof RunScheduledSync200Status];
+
+
+export const RunScheduledSync200Status = {
+  completed: 'completed',
+  'not-due': 'not-due',
+  paused: 'paused',
+  busy: 'busy',
+  'rate-limited': 'rate-limited',
+} as const;
+
+export type RunScheduledSync200 = {
+  status: RunScheduledSync200Status;
+  checked?: number;
+  posted?: number;
+  weekly?: string;
+  retryAt?: string;
+};
+
 export type ListPostsParams = {
 /**
  * @minimum 1

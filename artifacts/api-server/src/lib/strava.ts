@@ -1,5 +1,7 @@
 import { getConnectorToken } from "./connections";
 import { logger } from "./logger";
+import { syncFetch } from "./syncExecution";
+import { checkStravaCooldown, recordStravaRateLimit } from "./stravaRateLimit";
 
 // Cached access token obtained via refresh-token flow (secrets fallback)
 let cachedEnvToken: { token: string; expiresAt: number } | null = null;
@@ -15,7 +17,7 @@ async function getEnvStravaToken(): Promise<string | null> {
   }
 
   try {
-    const res = await fetch("https://www.strava.com/oauth/token", {
+    const res = await syncFetch("https://www.strava.com/oauth/token", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -84,9 +86,11 @@ export function requireAvailableStravaTokens(
 }
 
 async function stravaGet<T>(token: string, path: string): Promise<T> {
-  const res = await fetch(`${STRAVA_API}${path}`, {
+  await checkStravaCooldown();
+  const res = await syncFetch(`${STRAVA_API}${path}`, {
     headers: { Authorization: `Bearer ${token}` },
   });
+  if (res.status === 429) await recordStravaRateLimit(res.headers);
   if (!res.ok) {
     const body = await res.text();
     throw new Error(`Strava API ${path} failed (${res.status}): ${body.slice(0, 300)}`);
@@ -213,9 +217,9 @@ export async function listOwnActivities(
         polyline: a.map?.summary_polyline || null,
       })),
     );
-    if (raw.length < perPage) break;
+    if (raw.length < perPage) return activities;
   }
-  return activities;
+  throw new Error("Strava activity pagination limit reached; sync cursor was not advanced");
 }
 
 export interface DetailedActivity {

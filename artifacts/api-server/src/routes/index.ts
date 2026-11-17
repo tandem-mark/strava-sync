@@ -7,6 +7,7 @@ import integrationsRouter from "./integrations";
 import stravaAuthRouter from "./stravaAuth";
 import mapImageRouter from "./mapImage";
 import weeklyLeaderboardTestRouter from "./weeklyLeaderboardTest";
+import schedulerRouter from "./scheduler";
 
 const router: IRouter = Router();
 
@@ -18,5 +19,6 @@ router.use(integrationsRouter);
 router.use(stravaAuthRouter);
 router.use(mapImageRouter);
 router.use(weeklyLeaderboardTestRouter);
+router.use(schedulerRouter);
 
 export default router;

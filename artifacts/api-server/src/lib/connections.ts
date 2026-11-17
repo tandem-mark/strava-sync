@@ -1,4 +1,5 @@
 import { logger } from "./logger";
+import { syncFetch } from "./syncExecution";
 
 interface ConnectionSettings {
   settings?: Record<string, unknown>;
@@ -20,7 +21,7 @@ async function fetchConnection(
   }
 
   try {
-    const res = await fetch(
+    const res = await syncFetch(
       `https://${hostname}/api/v2/connection?include_secrets=true&connector_names=${encodeURIComponent(connectorName)}`,
       {
         headers: {

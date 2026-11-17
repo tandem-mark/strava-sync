@@ -9,6 +9,22 @@ import * as zod from 'zod';
 
 
 /**
+ * @summary Await a protected production sync and weekly recap check
+ */
+export const RunScheduledSyncHeader = zod.object({
+  "Authorization": zod.string().describe('Bearer scheduler token')
+})
+
+export const RunScheduledSyncResponse = zod.object({
+  "status": zod.enum(['completed', 'not-due', 'paused', 'busy', 'rate-limited']),
+  "checked": zod.number().optional(),
+  "posted": zod.number().optional(),
+  "weekly": zod.string().optional(),
+  "retryAt": zod.coerce.date().optional()
+})
+
+
+/**
  * Returns server health status
  * @summary Health check
  */

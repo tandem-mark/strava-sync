@@ -1,12 +1,14 @@
 import { build } from "esbuild";
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { syncStubs } from "./sync-stubs.mjs";
 
 let poller;
 
 const dbStub = `
   const state = () => globalThis.__pollerTestState;
   export const botConfigTable = { id: { name: "id" } };
+  export const syncStateTable = { key: { name: "key" } };
   export const postedRunsTable = {
     id: { name: "id" },
     stravaActivityId: { name: "stravaActivityId" },
@@ -18,6 +20,8 @@ const dbStub = `
         from(table) {
           const query = {
             where(condition) {
+              if (table === syncStateTable) return Promise.resolve(
+                (state().cursors ?? []).filter(row => row.key === condition.right));
               return {
                 limit() {
                   const rows = table === postedRunsTable
@@ -45,6 +49,17 @@ const dbStub = `
     insert(table) {
       return {
         values(values) {
+          if (table === syncStateTable) {
+            const upsert = () => {
+              state().cursors ??= [];
+              const old = state().cursors.find(row => row.key === values.key);
+              if (old) Object.assign(old, values); else state().cursors.push(values);
+            };
+            return {
+              onConflictDoNothing() { upsert(); return Promise.resolve(); },
+              onConflictDoUpdate() { upsert(); return Promise.resolve(); },
+            };
+          }
           return {
             onConflictDoNothing() {
               return {
@@ -135,6 +150,7 @@ const athletesStub = `
 `;
 
 const slackStub = `
+  export class SlackDeliveryUncertainError extends Error {}
   const state = () => globalThis.__pollerTestState;
   export async function getSlackToken() {
     return state().slackToken;
@@ -179,6 +195,7 @@ async function loadPollerModule() {
     platform: "node",
     write: false,
     plugins: [
+      syncStubs,
       {
         name: "poller-test-stubs",
         setup(pluginBuild) {
@@ -351,4 +368,32 @@ test("poller status identifies missing activity:read permission", async () => {
   assert.equal(status.permission, "missing");
   assert.match(status.error, /activity:read permission is missing/i);
   assert.match(current.lastPollUpdate.lastPollError, /activity:read permission/i);
+});
+
+test("automatic sync recovers a run older than 48 hours using its durable cursor", async () => {
+  const { pollClubActivities } = await loadPollerModule();
+  const beforeOutage = new Date(Date.now() - 5 * 86400000);
+  const current = state({
+    posted: [{ id: 1, stravaActivityId: "previous", fingerprint: "previous" }],
+    cursors: [{ key: "athlete:db-athlete", completedThrough: beforeOutage }],
+  });
+  current.activitiesByToken["db-athlete-token"] = [activity("missed", 3 * 86400000)];
+  const result = await pollClubActivities();
+  assert.equal(result.posted, 1);
+  assert.equal(current.slackPosts.length, 1);
+  assert.ok(current.cursors[0].completedThrough > beforeOutage);
+});
+
+test("failed feed and narrow manual sync do not advance a catch-up cursor", async () => {
+  const { pollClubActivities } = await loadPollerModule();
+  const beforeOutage = new Date(Date.now() - 5 * 86400000);
+  const current = state({
+    activityError: new Error("feed temporarily unavailable"),
+    cursors: [{ key: "athlete:db-athlete", completedThrough: beforeOutage }],
+  });
+  await pollClubActivities();
+  assert.equal(current.cursors[0].completedThrough, beforeOutage);
+  delete current.activityError;
+  await pollClubActivities({ manual: true, lookbackMs: 86400000 });
+  assert.equal(current.cursors[0].completedThrough, beforeOutage);
 });

@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { db, stravaAthletesTable, type StravaAthleteRow } from "@workspace/db";
 import { logger } from "./logger";
+import { syncFetch } from "./syncExecution";
 
 function oauthCreds(): { clientId: string; clientSecret: string } | null {
   const clientId = process.env.STRAVA_CLIENT_ID;
@@ -43,7 +44,7 @@ export async function exchangeCodeForAthlete(
 ): Promise<{ athleteId: string; name: string } | null> {
   const creds = oauthCreds();
   if (!creds) return null;
-  const res = await fetch("https://www.strava.com/oauth/token", {
+  const res = await syncFetch("https://www.strava.com/oauth/token", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -94,7 +95,7 @@ async function refreshAthleteToken(
 ): Promise<string | null> {
   const creds = oauthCreds();
   if (!creds) return null;
-  const res = await fetch("https://www.strava.com/oauth/token", {
+  const res = await syncFetch("https://www.strava.com/oauth/token", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({

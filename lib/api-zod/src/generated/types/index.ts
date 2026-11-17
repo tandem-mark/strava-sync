@@ -18,6 +18,8 @@ export * from './pollResult';
 export * from './postedRun';
 export * from './postedRunSource';
 export * from './postsSummary';
+export * from './runScheduledSync200';
+export * from './runScheduledSync200Status';
 export * from './slackChannel';
 export * from './stravaClub';
 export * from './weeklyLeaderboardTestSendResult';

@@ -4,7 +4,10 @@ import {
   db,
   botConfigTable,
   postedRunsTable,
+  syncStateTable,
 } from "@workspace/db";
+import { assertSyncActive, withSyncLock } from "../lib/syncExecution";
+import { checkStravaCooldown, StravaRateLimitError } from "../lib/stravaRateLimit";
 import { logger } from "../lib/logger";
 import {
   getStravaToken,
@@ -16,7 +19,7 @@ import {
   type ClubActivity,
 } from "../lib/strava";
 import { listAthletesWithTokens, toShortName } from "../lib/stravaAthletes";
-import { getSlackToken, postSlackMessage } from "../lib/slack";
+import { getSlackToken, postSlackMessage, SlackDeliveryUncertainError } from "../lib/slack";
 import { buildSlackMessage } from "./format";
 import { getBotConfig } from "./config";
 
@@ -119,12 +122,16 @@ export async function postActivityIfNew(
     if (!slackToken || !config.slackChannelId) {
       // Cannot deliver — undo the record so a future poll retries.
       await rollback();
-      return false;
+      throw new Error("Slack connection or destination unavailable during delivery");
     }
     const { text, blocks } = buildSlackMessage(activity);
     try {
       await postSlackMessage(slackToken, config.slackChannelId, text, blocks);
     } catch (err) {
+      if (err instanceof SlackDeliveryUncertainError) {
+        logger.error({ activityId: activity.stravaActivityId }, "Slack delivery uncertain; retaining dedup record for operator review");
+        throw err;
+      }
       logger.error({ err }, "Failed to post to Slack; removing record so it retries");
       await rollback();
       throw err;
@@ -156,10 +163,15 @@ export interface PollOptions {
 export async function pollClubActivities(
   options: PollOptions = {},
 ): Promise<PollOutcome> {
+  return withSyncLock(() => pollClubActivitiesLocked(options));
+}
+
+async function pollClubActivitiesLocked(options: PollOptions): Promise<PollOutcome> {
+  assertSyncActive();
+  await checkStravaCooldown();
   // Reset this at the beginning of every poll. A failed connection or a
   // token without a usable activity feed must not leave stale status behind.
   setActivityReadStatus({ permission: "unknown", error: null });
-  const directWindowMs = options.lookbackMs ?? DIRECT_WINDOW_MS;
   const config = await getBotConfig();
   if (!config.slackChannelId) {
     throw new Error("No Slack channel configured");
@@ -190,10 +202,12 @@ export async function pollClubActivities(
   let directPollComplete = true;
   let activityReadFailure: string | null = null;
   let athleteTokens: string[] = [];
+  const knownProfiles = new Map<string, { id: string; name: string }>();
   try {
-    athleteTokens = (await listAthletesWithTokens()).map(
-      (athlete) => athlete.token,
-    );
+    athleteTokens = (await listAthletesWithTokens()).map((athlete) => {
+      knownProfiles.set(athlete.token, { id: athlete.athleteId, name: athlete.name });
+      return athlete.token;
+    });
   } catch (err) {
     logger.warn({ err }, "Could not load authorized athletes");
     directPollComplete = false;
@@ -210,17 +224,27 @@ export async function pollClubActivities(
     throw err;
   }
 
-  type DirectCandidate = ClubActivity & { endMs: number };
+  type DirectCandidate = ClubActivity & { endMs: number; athleteId: string };
   const directCandidates: DirectCandidate[] = [];
+  const completedAthletes = new Set<string>();
+  const processedAthletes = new Set<string>();
+  const pendingSince = new Map<string, number>();
   let missingActivityReadPermission = false;
   for (const token of tokens) {
+    assertSyncActive();
     let shortName: string;
+    let athleteId: string;
     try {
-      const profile = await getAthleteProfile(token);
-      shortName = toShortName(
-        [profile.firstname, profile.lastname].filter(Boolean).join(" "),
-      );
+      const known = knownProfiles.get(token);
+      const profile = known ?? await getAthleteProfile(token);
+      athleteId = profile.id;
+      if (processedAthletes.has(athleteId)) continue;
+      processedAthletes.add(athleteId);
+      shortName = toShortName("name" in profile ? profile.name
+        : [profile.firstname, profile.lastname].filter(Boolean).join(" "));
     } catch (err) {
+      assertSyncActive();
+      if (err instanceof StravaRateLimitError) throw err;
       logger.warn({ err }, "Could not fetch an athlete's profile");
       directPollComplete = false;
       if (!activityReadFailure) {
@@ -229,13 +253,27 @@ export async function pollClubActivities(
       continue;
     }
     try {
+      const [cursor] = await db.select().from(syncStateTable)
+        .where(eq(syncStateTable.key, `athlete:${athleteId}`));
+      // Keep an overlap for delayed uploads and runs still within the posting hold.
+      // Bootstrap from last poll (or 48h); never truncate a known outage to 48h.
+      const sinceMs = options.lookbackMs !== undefined
+        ? now - options.lookbackMs
+        : Math.min(now - DIRECT_WINDOW_MS,
+          (cursor?.completedThrough ?? config.lastPollAt)?.getTime() ?? now - DIRECT_WINDOW_MS);
+      if (!options.manual && !cursor) {
+        await db.insert(syncStateTable).values({
+          key: `athlete:${athleteId}`, completedThrough: new Date(sinceMs),
+        }).onConflictDoNothing();
+      }
       for (const o of await listOwnActivities(token, {
-        sinceMs: now - directWindowMs,
+        sinceMs: sinceMs - 1000,
       })) {
         if (!o.startDate) continue;
         const startMs = o.startDate.getTime();
-        if (startMs < now - directWindowMs) continue;
+        if (startMs < sinceMs) continue;
         const candidate: DirectCandidate = {
+          athleteId,
           stravaActivityId: String(o.id),
           athleteName: shortName,
           activityName: o.name || "Untitled activity",
@@ -257,7 +295,10 @@ export async function pollClubActivities(
         if (isErrantActivity(candidate)) continue;
         directCandidates.push(candidate);
       }
+      completedAthletes.add(athleteId);
     } catch (err) {
+      assertSyncActive();
+      if (err instanceof StravaRateLimitError) throw err;
       directPollComplete = false;
       if (isActivityReadPermissionError(err)) {
         missingActivityReadPermission = true;
@@ -277,25 +318,48 @@ export async function pollClubActivities(
   // Oldest first so Slack messages appear in chronological order.
   directCandidates.sort((a, b) => a.endMs - b.endMs);
   for (const candidate of directCandidates) {
+    assertSyncActive();
     checked += 1;
     // Wait 30 minutes after the run finished before posting, so the
     // runner has a chance to replace the default Strava title.
-    if (!silentBackfill && now - candidate.endMs < POST_DELAY_MS) continue;
+    if (!silentBackfill && now - candidate.endMs < POST_DELAY_MS) {
+      pendingSince.set(candidate.athleteId, Math.min(
+        pendingSince.get(candidate.athleteId) ?? now,
+        candidate.startDate!.getTime(),
+      ));
+      continue;
+    }
     // A title edit changes the fingerprint — never re-post a run whose
     // Strava ID we have already announced under an earlier title.
     if (await alreadyPostedById(candidate.stravaActivityId!)) continue;
-    const { endMs: _end, ...activity } = candidate;
+    const { endMs: _end, athleteId: _athleteId, ...activity } = candidate;
     try {
       const isNew = await postActivityIfNew(activity, "direct", {
         skipSlackPost: silentBackfill,
       });
       if (isNew && !silentBackfill) posted += 1;
     } catch (err) {
+      completedAthletes.delete(candidate.athleteId);
+      activityReadFailure = "One or more runs could not be delivered to Slack. Check server logs before retrying uncertain deliveries.";
+      assertSyncActive();
       // One failed Slack post must not abort the rest of the sync.
       logger.warn(
         { err, activityId: candidate.stravaActivityId },
         "Failed to post a run; continuing with the rest",
       );
+    }
+  }
+
+  // Manual narrow lookbacks must never erase an outstanding catch-up interval.
+  if (!options.manual && options.lookbackMs === undefined) {
+    for (const athleteId of completedAthletes) {
+      const completedThrough = new Date(Math.min(
+        now - DIRECT_WINDOW_MS, pendingSince.get(athleteId) ?? now,
+      ));
+      await db.insert(syncStateTable)
+        .values({ key: `athlete:${athleteId}`, completedThrough })
+        .onConflictDoUpdate({ target: syncStateTable.key,
+          set: { completedThrough } });
     }
   }
 
@@ -367,6 +431,10 @@ async function scheduleNext(): Promise<void> {
 }
 
 export function startPoller(): void {
+  if (process.env.NODE_ENV === "production" && process.env.SCHEDULER_TOKEN) {
+    logger.info("External scheduler enabled; in-process run timer disabled");
+    return;
+  }
   // First tick shortly after boot, then on the configured interval.
   pollTimer = setTimeout(() => {
     void pollTick();
@@ -381,6 +449,7 @@ export function startPoller(): void {
  */
 export function reschedulePoller(): void {
   if (pollTimer) clearTimeout(pollTimer);
+  if (process.env.NODE_ENV === "production" && process.env.SCHEDULER_TOKEN) return;
   pollTimer = setTimeout(() => {
     void pollTick();
   }, 5 * 1000);

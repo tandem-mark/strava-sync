@@ -30,6 +30,7 @@ import type {
   PollResult,
   PostedRun,
   PostsSummary,
+  RunScheduledSync200,
   SlackChannel,
   StravaClub,
   WeeklyLeaderboardTestSendResult
@@ -61,6 +62,77 @@ const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKe
   }
   return result;
 };
+
+export const getRunScheduledSyncUrl = () => {
+
+
+
+
+  return `/api/scheduler/sync`
+}
+
+/**
+ * @summary Await a protected production sync and weekly recap check
+ */
+export const runScheduledSync = async ( options?: RequestInit): Promise<RunScheduledSync200> => {
+
+  return customFetch<RunScheduledSync200>(getRunScheduledSyncUrl(),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getRunScheduledSyncMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof runScheduledSync>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof runScheduledSync>>, TError,void, TContext> => {
+
+const mutationKey = ['runScheduledSync'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof runScheduledSync>>, void> = () => {
+
+
+          return  runScheduledSync(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RunScheduledSyncMutationResult = NonNullable<Awaited<ReturnType<typeof runScheduledSync>>>
+
+    export type RunScheduledSyncMutationError = ErrorType<void>
+
+    /**
+ * @summary Await a protected production sync and weekly recap check
+ */
+export const useRunScheduledSync = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof runScheduledSync>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof runScheduledSync>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getRunScheduledSyncMutationOptions(options));
+    }
 
 export const getHealthCheckUrl = () => {
 
